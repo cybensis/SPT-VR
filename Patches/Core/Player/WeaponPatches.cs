@@ -1188,6 +1188,7 @@ namespace TarkovVR.Patches.Core.Player
             {
                 __instance._scopeZoomHandler.UpdateScope();
             }
+            TarkovVR.Source.Weapons.ScopeEyeBox.Apply(__instance._opticSight);
             return false;
         }
 

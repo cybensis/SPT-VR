@@ -188,7 +188,7 @@ namespace TarkovVR.Source.Player.VRManager
         }
 
         // The aimed sight's magnification: 1 for irons or a red dot; for a variable scope, from its camera's field of view against its widest
-        private static float Magnification()
+        internal static float Magnification()
         {
             var weaponAnimation = VRGlobals.player != null ? VRGlobals.player.ProceduralWeaponAnimation : null;
             if (weaponAnimation == null || weaponAnimation.CurrentScope == null || !weaponAnimation.CurrentScope.IsOptic)
