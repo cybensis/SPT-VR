@@ -15,12 +15,15 @@ namespace TarkovVR.Source.Weapons
     // lens rim. Seen from each eye, that clear disc is an exit pupil of radius 0.99 * _Scales.y * inner radius at eye relief _Shifts.y.
     // Tarkov sets both per scope by hand: the disc floats 2-3 cm in front of the scope's own eye point (OpticSight.DistanceToCamera,
     // where the flatscreen camera sits), so the eye point lands where the room runs out, and the size never follows the zoom.
-    // Here the disc is moved to the eye point (a real scope's eye relief is its exit-pupil plane, the widest place) and sized
-    // objective / magnification. Only the .y values of the lens's instance material are written; the image (.x) is Tarkov's.
+    // A real scope's eye point is its exit-pupil plane, where the sideways room is the pupil's radius. The disc stays at Tarkov's
+    // spot (the shadow's soft edge is the mask's fade on the funnel just outside the disc, and it only reads as soft from a few cm
+    // behind it: a disc at the eye's own plane draws a hard black edge) and is enlarged so the clear cone (lens rim -> disc edge)
+    // passes the eye point with that room. Sized objective / magnification. Only _Scales.y of the lens's instance material is
+    // written; the image (.x) and the disc's position are Tarkov's.
     internal static class ScopeEyeBox
     {
-        [Tunable("Visuals", TunableKind.Switch, "Scopes: the clear spot you look through (the exit pupil) sits at the scope's eye point, so holding the scope "
-            + "at its natural distance gives you the most room before the scope shadow comes in. Off: Tarkov's spot, a few cm in front of it.")]
+        [Tunable("Visuals", TunableKind.Switch, "Scopes: at the scope's natural eye distance you get the exit pupil's room before the scope shadow comes in, "
+            + "like a real scope at its eye relief. Off: Tarkov's, where the shadow starts at the slightest move there.")]
         public static bool pupilAtEyePoint = true;
         [Tunable("Visuals", TunableKind.Switch, "Scopes: the exit pupil's size follows the zoom like a real scope's (objective / magnification): forgiving at "
             + "low zoom, tight at high zoom. Off: Tarkov's fixed size for every zoom.")]
@@ -75,10 +78,6 @@ namespace TarkovVR.Source.Weapons
             float innerRadius = INNER_DISC_SHARE * lens.rimRadius;
             float tarkovPupilRadius = SHADER_DISC_SCALE * lens.tarkovScales.y * innerRadius;
 
-            float eyeRelief = tarkovEyeRelief;
-            if (pupilAtEyePoint && sight.DistanceToCamera > 0.02f && sight.DistanceToCamera < 0.3f)
-                eyeRelief = sight.DistanceToCamera;
-
             // The shader works in the lens's local units, its y axis rescaled to the x axis's length (abs: the left-handed mirror)
             float metresPerUnit = Mathf.Max(Mathf.Abs(sight.LensRenderer.transform.lossyScale.x), 0.0001f);
             float pupilRadius = tarkovPupilRadius;
@@ -86,15 +85,19 @@ namespace TarkovVR.Source.Weapons
             if (pupilFollowsZoom && TryZoomedPupil(sight, out zoom, out objective, out float exitPupilMillimetres))
                 pupilRadius = exitPupilMillimetres * 0.0005f / metresPerUnit;
 
-            Vector4 shifts = lens.tarkovShifts;
+            // The disc at Tarkov's spot whose cone gives pupilRadius of room at the eye point: rim - (rim - pupil) * relief / eyePoint
+            float discRadius = pupilRadius;
+            float eyePoint = sight.DistanceToCamera;
+            if (pupilAtEyePoint && eyePoint > tarkovEyeRelief + 0.005f && eyePoint < 0.3f)
+                discRadius = lens.rimRadius - (lens.rimRadius - pupilRadius) * tarkovEyeRelief / eyePoint;
+            discRadius = Mathf.Clamp(discRadius, 0.0005f / metresPerUnit, 2f * lens.rimRadius);
+
             Vector4 scales = lens.tarkovScales;
-            shifts.y = eyeRelief;
-            scales.y = innerRadius > 0f ? pupilRadius / (SHADER_DISC_SCALE * innerRadius) : lens.tarkovScales.y;
-            lens.material.SetVector(SHIFTS, shifts);
+            scales.y = innerRadius > 0f ? discRadius / (SHADER_DISC_SCALE * innerRadius) : lens.tarkovScales.y;
             lens.material.SetVector(SCALES, scales);
 
             if (debugLog)
-                LogChange(sight, lens, zoom, objective, tarkovEyeRelief, tarkovPupilRadius, eyeRelief, pupilRadius, metresPerUnit);
+                LogChange(sight, lens, zoom, objective, tarkovEyeRelief, tarkovPupilRadius, pupilRadius, discRadius, metresPerUnit);
         }
 
         private static Lens LensOf(OpticSight sight)
@@ -173,20 +176,21 @@ namespace TarkovVR.Source.Weapons
                 lenses.Remove(sight);
         }
 
-        // Sideways room at the eye point with the whole lens clear: rim - (rim - pupil) * eyePoint / eyeRelief
-        private static void LogChange(OpticSight sight, Lens lens, float zoom, float objective, float tarkovEyeRelief, float tarkovPupilRadius,
-            float eyeRelief, float pupilRadius, float metresPerUnit)
+        // Sideways room at the eye point with the whole lens clear: rim - (rim - disc) * eyePoint / relief
+        private static void LogChange(OpticSight sight, Lens lens, float zoom, float objective, float tarkovEyeRelief, float tarkovDiscRadius,
+            float pupilRadius, float discRadius, float metresPerUnit)
         {
             string key = $"{sight.GetInstanceID()}:{zoom:0.0}:{pupilAtEyePoint}:{pupilFollowsZoom}";
             if (key == lens.lastLogged)
                 return;
             lens.lastLogged = key;
             float eyePoint = sight.DistanceToCamera;
-            float tarkovRoom = lens.rimRadius - (lens.rimRadius - tarkovPupilRadius) * eyePoint / Mathf.Max(tarkovEyeRelief, 0.001f);
-            float room = lens.rimRadius - (lens.rimRadius - pupilRadius) * eyePoint / Mathf.Max(eyeRelief, 0.001f);
+            float relief = Mathf.Max(tarkovEyeRelief, 0.001f);
+            float tarkovRoom = lens.rimRadius - (lens.rimRadius - tarkovDiscRadius) * eyePoint / relief;
+            float room = lens.rimRadius - (lens.rimRadius - discRadius) * eyePoint / relief;
             float millimetres = 1000f * metresPerUnit;
             Plugin.MyLog.LogInfo($"[ScopeEyeBox] {sight.transform.root.name} / {sight.name}: zoom {zoom:0.0}, objective {(objective > 0f ? objective.ToString("0") + " mm" : "unknown")}, "
-                + $"exit pupil {tarkovPupilRadius * 2f * millimetres:0.0} -> {pupilRadius * 2f * millimetres:0.0} mm at {tarkovEyeRelief * millimetres / 10f:0.0} -> {eyeRelief * millimetres / 10f:0.0} cm "
+                + $"exit pupil {pupilRadius * 2f * millimetres:0.0} mm, disc {tarkovDiscRadius * 2f * millimetres:0.0} -> {discRadius * 2f * millimetres:0.0} mm at {tarkovEyeRelief * millimetres / 10f:0.0} cm "
                 + $"(eye point {eyePoint * millimetres / 10f:0.0} cm), room at the eye point {tarkovRoom * millimetres:0.0} -> {room * millimetres:0.0} mm, lens rim {lens.rimRadius * millimetres:0.0} mm");
         }
     }
