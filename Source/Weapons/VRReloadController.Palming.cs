@@ -1,7 +1,9 @@
 using System.Collections.Generic;
 using Diz.LanguageExtensions;
 using EFT;
+using EFT.Interactive;
 using EFT.InventoryLogic;
+using TarkovVR.Source.Player.Interactions;
 using UnityEngine;
 using FirearmController = EFT.Player.FirearmController;
 
@@ -13,6 +15,10 @@ namespace TarkovVR.Source.Weapons
     // ReloadExternalMagOperation.SwitchToReloadWithNewMag only logs "Not Implemented". The hand poses are read from that clip.
     // The gun holds one magazine, so the old one moves to the rig the moment it comes free of the well, while its model stays
     // in the hand. Letting go at the chest leaves it in the rig; anywhere else throws it from the rig to the ground.
+    // No room in the rig (the new one still holds its spot: Tarkov has nowhere for an item in a hand, and a swap with the gun's
+    // magazine runs no hands operation, so the gun's model and chamber wouldn't follow): the old one is thrown out of the gun
+    // as a hidden ground item that stays in the hand, like a magazine picked up off the ground. Let go at the chest it goes
+    // into the rig, by then into the new one's spot; anywhere else it's put back on the ground from the hand.
     public static partial class VRReloadController
     {
         private sealed class PalmHold
@@ -63,6 +69,11 @@ namespace TarkovVR.Source.Weapons
             internal static bool palmedIsOld;                    // false = the new one, waiting while the hand pulls the gun's out
             private static bool palmedOnRightArm;               // the arm holding it (OnRightArm): it's let go if that changes
             private static bool palmedLetGo;                    // the grip opened before the old one's move to the rig had landed
+            private static bool palmedOnGround;                 // the old one was thrown out of the gun (no room in the rig): a hidden ground item
+            private static Magazine palmedThrown;               // thrown, its ground item not seen yet (PlaceDroppedMagazine)
+            private static LootItem palmedGroundItem;
+            private static float palmedGroundSince;             // FIKA's loot sync has to have it before a move takes it off the ground
+            private static float palmedThrowDeadline;
             private static Vector3 palmedPosition;              // where it sits in the hand
             private static Quaternion palmedRotation;
 
@@ -149,6 +160,14 @@ namespace TarkovVR.Source.Weapons
                     return RefusePalming($"{heldMagazine.LocalizedShortName()} is too big to palm");
                 if (!MagazineFitsPalm(magazineView.ItemView.gameObject, magazineView.ItemView.InverseTransformPoint(magazineView.Bone.position)))
                     return RefusePalming("the gun's magazine is too big to palm");
+                // It leaves the gun before the new one goes in: into the rig, or onto the ground (not in the hideout)
+                Magazine gunMagazine = weapon.GetCurrentMagazine();
+                if (gunMagazine != null && !CanDropToGround(gunMagazine) && !TryBuildMoveToRig(gunMagazine, out _))
+                {
+                    Pulse(SoundHand.OffHandAlone, 0.2f, 0.03f);
+                    Pulse(SoundHand.OffHandAlone, 0.2f, 0.03f, 0.08f);
+                    return RefusePalming("no room in the rig for the gun's magazine");
+                }
 
                 PoseForThisMagazine(palmHold.newMagazine, heldProp, propWellPointLocal, out palmedPosition, out palmedRotation);
                 ToOffHandPalm(heldProp, magazineView.Bone, ref palmedPosition, ref palmedRotation);
@@ -186,24 +205,15 @@ namespace TarkovVR.Source.Weapons
                 GameObject oldProp = heldProp;
                 FirearmController firearmController = heldForFirearm;
 
-                if (!TryBuildMoveToRig(oldMagazine, out OperationResult<MoveResult> moveResult))
+                bool roomInRig = TryBuildMoveToRig(oldMagazine, out OperationResult<MoveResult> moveResult);
+                bool throwOut = !roomInRig && CanDropToGround(oldMagazine);
+                if (!roomInRig && !throwOut)
                 {
-                    // No room in the rig: it can't be kept, so it falls from the hand (or stays in the gun where nothing can be dropped)
+                    // Nowhere for it (the rig filled up since the trigger, in the hideout): it stays in the gun
                     onRail = false;
                     magazineLeftWell = true;
                     ReleaseHandLatch();
-                    if (CanDropToGround(oldMagazine))
-                    {
-                        Vector3 handPosition = oldProp.transform.position;
-                        Quaternion handRotation = oldProp.transform.rotation;
-                        CommitHold();
-                        RunDrop(oldMagazine, firearmController, handPosition, handRotation, HandWorldVelocity(gunHand: false));
-                        PlayFirstGunSound(firearmController, SoundHand.OffHand.Seating, MAG_OUT_SOUNDS);
-                    }
-                    else
-                    {
-                        CancelHold();
-                    }
+                    CancelHold();
                     ReturnPalmedNewToHold();
                     return;
                 }
@@ -218,7 +228,21 @@ namespace TarkovVR.Source.Weapons
                 heldProp = null;
                 ReleaseHandLatch();
                 ExpectOperation(ExpectedOperation.PullOut, firearmController);
-                VRGlobals.player.InventoryController.TryRunNetworkTransaction(moveResult);
+                palmedOnGround = throwOut;
+                palmedGroundItem = null;
+                if (roomInRig)
+                {
+                    VRGlobals.player.InventoryController.TryRunNetworkTransaction(moveResult);
+                }
+                else
+                {
+                    // Set first: the ground item can come back inside ThrowItem (PlaceDroppedMagazine -> TakeThrownMagazine)
+                    palmedThrown = oldMagazine;
+                    palmedThrowDeadline = Time.time + 3f;
+                    float sentAt = Time.realtimeSinceStartup;
+                    VRGlobals.player.InventoryController.ThrowItem(oldMagazine, false,
+                        result => OnMoveAnswered("palmed magazine out of the gun (no room in the rig)", sentAt, result.Succeed, result.Error));
+                }
                 TryForceExpectedOperation();
 
                 GameObject newProp = palmedProp;
@@ -239,7 +263,27 @@ namespace TarkovVR.Source.Weapons
 
                 PlayFirstGunSound(firearmController, SoundHand.OffHand.Seating, MAG_OUT_SOUNDS);
                 Pulse(SoundHand.OffHand.Seating, 0.5f, 0.04f);
-                LogAction($"[VRReload] {oldMagazine.LocalizedShortName()} out and in the hand, {newMagazine.LocalizedShortName()} next");
+                LogAction($"[VRReload] {oldMagazine.LocalizedShortName()} out and in the hand{(throwOut ? " (no room in the rig: a hidden ground item until it's let go)" : "")}, "
+                    + $"{newMagazine.LocalizedShortName()} next");
+            }
+
+            // The palmed old magazine's ground item, from the GameWorld.ThrowItem postfix (PlaceDroppedMagazine): hidden while the hand has it
+            internal static bool TakeThrownMagazine(Item item, LootItem lootItem)
+            {
+                if (palmedThrown == null || item != palmedThrown || lootItem == null)
+                    return false;
+                palmedThrown = null;
+                palmedGroundItem = lootItem;
+                palmedGroundSince = Time.time;
+                KeepPalmedGroundItemHidden();
+                return true;
+            }
+
+            // With KeepGroundMagazineHidden: Tarkov shows a thrown item again a moment after it lands
+            internal static void KeepPalmedGroundItemHidden()
+            {
+                if (palmedOnGround && palmedGroundItem != null && palmedMagazine != null && palmedGroundItem.Item == palmedMagazine)
+                    HideGroundMagazine(palmedGroundItem);
             }
 
             // Makes a new magazine the held one, off the track, and works out its way into this gun (the second half of HoldNewMagazine)
@@ -345,13 +389,19 @@ namespace TarkovVR.Source.Weapons
                 }
                 if (gripReleased)
                     palmedLetGo = true;
-                if (palmedLetGo && !stillInGun)
+                // A thrown-out one is let go once its ground item is here
+                if (palmedLetGo && !stillInGun && (!palmedOnGround || palmedGroundItem != null || Time.time > palmedThrowDeadline))
                     LetGoOfPalmedMagazine();
             }
 
             // Already in the rig: at the chest it stays there, anywhere else it goes to the ground from where the hand has it
             private static void LetGoOfPalmedMagazine()
             {
+                if (palmedOnGround)
+                {
+                    LetGoOfPalmedGroundMagazine();
+                    return;
+                }
                 Magazine magazine = palmedMagazine;
                 if (!InChestPouchZone(OffHandPalm()) && CanDropToGround(magazine))
                 {
@@ -370,6 +420,37 @@ namespace TarkovVR.Source.Weapons
                 DropPalmedModel();
             }
 
+            // Thrown out of the gun (no room then): at the chest into the rig, by now the new one's spot; anywhere else (or still no
+            // room, or FIKA's loot sync hasn't had it long enough) back on the ground from where the hand has it
+            private static void LetGoOfPalmedGroundMagazine()
+            {
+                Magazine magazine = palmedMagazine;
+                LootItem lootItem = palmedGroundItem != null && palmedGroundItem.Item == magazine ? palmedGroundItem : null;
+                if (lootItem != null && InChestPouchZone(OffHandPalm()) && Time.time >= palmedGroundSince + HandsInteractionController.stowReleaseDelay
+                    && TryBuildMoveToRig(magazine, out OperationResult<MoveResult> groundToRig))
+                {
+                    // Stays hidden until Tarkov removes the ground item; CheckGroundMagazineMove shows it if the move never lands
+                    unconfirmedGroundMagazine = lootItem;
+                    unconfirmedGroundItem = magazine;
+                    unconfirmedGroundDeadline = Time.time + 1.5f;
+                    palmedGroundItem = null;
+                    VRGlobals.player.InventoryController.TryRunNetworkTransaction(groundToRig);
+                    PlayFirstGunSound(palmedFor, SoundHand.OffHandAlone, MAG_INTO_POUCH_SOUNDS);
+                    Pulse(SoundHand.OffHandAlone, 0.4f, 0.05f);
+                    LogAction($"[VRReload] {magazine.LocalizedShortName()} put in the rig (it had no room when it came out)");
+                }
+                else if (lootItem != null)
+                {
+                    bool thrown = VRGlobals.handsInteractionController != null
+                        && VRGlobals.handsInteractionController.ThrowFromOffHand(lootItem, palmedProp.transform.position, palmedProp.transform.rotation);
+                    // After the throw, which also hides the item for a moment; it is already where the hand let go
+                    ShowGroundMagazine(lootItem);
+                    palmedGroundItem = null;
+                    LogAction($"[VRReload] {magazine.LocalizedShortName()} back to the ground{(thrown ? "" : " (where it lay)")}");
+                }
+                DropPalmedModel();
+            }
+
             private static void DropPalmedModel()
             {
                 ReturnPropToPool(palmedProp);
@@ -378,11 +459,17 @@ namespace TarkovVR.Source.Weapons
 
             private static void ForgetPalmedMagazine()
             {
+                // A thrown-out one still hidden shows again where it lies
+                if (palmedOnGround && palmedGroundItem != null)
+                    ShowGroundMagazine(palmedGroundItem);
                 palmedProp = null;
                 palmedMagazine = null;
                 palmedFor = null;
                 palmedIsOld = false;
                 palmedLetGo = false;
+                palmedOnGround = false;
+                palmedThrown = null;
+                palmedGroundItem = null;
                 activePalmHold = null;
             }
         }

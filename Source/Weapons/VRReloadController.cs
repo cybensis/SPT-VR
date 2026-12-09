@@ -1038,6 +1038,7 @@ namespace TarkovVR.Source.Weapons
         {
             if (heldSource == HeldMagazineSource.FromGround && groundMagazine != null)
                 HideGroundMagazine(groundMagazine);
+            Palming.KeepPalmedGroundItemHidden();
         }
 
         // Tarkov's MakeVisible only covers the renderers the item cached when it spawned (the magazine body); the
@@ -2223,6 +2224,9 @@ namespace TarkovVR.Source.Weapons
         // Called from the GameWorld.ThrowItem postfix: put our dropped magazine where the hand let go of it
         public static void PlaceDroppedMagazine(Item item, LootItem lootItem)
         {
+            // The palmed old magazine thrown out of the gun with no room in the rig stays in the hand, hidden on the ground
+            if (Palming.TakeThrownMagazine(item, lootItem))
+                return;
             if (item == null || lootItem == null || item != pendingDropMagazine)
                 return;
             pendingDropMagazine = null;
