@@ -561,7 +561,6 @@ namespace TarkovVR.Source.Player.Interactions
             propGrabLocalPos = Vector3.zero; propGrabLocalRot = Quaternion.identity;
             actingWristT = null; fingerAnchors = null; fingerAnchorResolved = false;
             palmAnchorsResolved = false; palmWristDom = palmWristOff = null; palmLeavesDom = palmLeavesOff = null;
-            moverBones = null; moverStartLocal = null;
             playUntil = 0f;
             nextGulpFallback = 0f;
             ResetClipFingers();

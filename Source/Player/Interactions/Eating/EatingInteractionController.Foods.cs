@@ -108,7 +108,7 @@ namespace TarkovVR.Source.Player.Interactions
             public Vector3 capPos;        // drink cap if it has one
             public Vector3 capRot;
 
-            // Arms layer-1 normalizedTime knobs (see EatingRecon [SOUND]/[STATE]). The open
+            // Arms layer-1 normalizedTime knobs (FoodData.json has each state's sound events). The open
             // timeline, left to right:
             //   pullStartTime --(your physical pull scrubs)--> pullEndTime --(the hand unlocks and the
             //   clip plays on its own)--> openReadyTime (frozen in the finished-open ready pose).
@@ -154,7 +154,7 @@ namespace TarkovVR.Source.Player.Interactions
             public int eatLoopState;
             // Arms layer-1 state the open plays/scrubs (0 = the archetype default: STATE_OPEN, or STATE_USE for
             // Wrapper foods). Noodles has no STATE_USE, and Play() on a state the graph doesn't have silently does
-            // nothing. Set via OpenState(def, hash); EatingRecon's [STATE] lines give the hashes.
+            // nothing. Set via OpenState(def, hash); FoodData.json lists each food's state hashes.
             public int openState;
             // Arms state played once for real when the open completes (0 = none), for a visual a scrub can't show:
             // noodles' bag rip is in the early frames of its first eat state (2073176132), not in STATE_OPEN.
@@ -232,11 +232,6 @@ namespace TarkovVR.Source.Player.Interactions
             BigCan("57347d8724597744596b4e76"),   // Squash
             Noodles("656df4fec921ad01000481a2"), // Rolton noodles (all wiring in the Noodles preset)
             PullStart(OpenGrip(CanHand("5bc9c29cd4351e003562b8a3", "sprats_root", "sprats_foodpiece"), "sprats_key"), 0.26f), // Sprats
-            // Salad: no clip data (SPT 4.1's item has no use prefab), so its grips stay here and the latch rides the lid bone
-            PullEnd(PullStart(OpenGrip(CanSpoon("67586b7e49c2fa592e0d8ed9", "salad_root", "saira_spoon", "salad_foodpiece",
-                canPos: V(-0.115f, -0.025f, -0.014f), canRot: V(79.5f, 243.3f, 321f),
-                spoonPos: V(-0.112f, -0.07f, -0.012f), spoonRot: V(22.3f, 153.2f, 138.7f)),
-                "salad_cover_root"), 0.21f), 0.6f),
             //--- Bars / bags / packs ----------------------------------------------
             PullStart(OpenGrip(Wrapper("544fb6cc4bdc2d34748b456e", "item_slickers_LOD0", "sn_CAT", "sn_cover"), "sn_cover"), 0.15f), // Chocolate bar (slickers)
             PullStart(OpenGrip(Bag("5751487e245977207e26a315", "bone_upakovka", "bone_suharik_hold"), "bone_ugol"), 0.31f), // Emelya croutons
@@ -379,9 +374,8 @@ namespace TarkovVR.Source.Player.Interactions
                 bites = bites,
                 drawSound = "Draw",
                 openSounds = openSounds ?? new[] { "Open", "Open2", "SpoonTake" },
-                // Authored event times of the default sounds (tushonka [SOUND]: Open@0.240 Open2@0.394
-                // SpoonTake@0.850). "Open" lands inside the trigger squeeze (~0.21-0.29). SpoonTake is past
-                // PullEnd 0.6, so the clip plays it itself after the unlock. Only valid for the default sound set.
+                // Without the clip data: tushonka's event times. "Open" lands inside the trigger squeeze (~0.21-0.29).
+                // SpoonTake is past PullEnd 0.6, so the clip plays it itself after the unlock.
                 openSoundTimes = openSounds == null ? new[] { 0.24f, 0.39f, 0.85f } : null,
                 scoopSound = scoopSound,
                 eatSound = eatSound,
@@ -402,7 +396,7 @@ namespace TarkovVR.Source.Player.Interactions
         // Ready. The eat is timed (eatByTime): hold it at the mouth and it is eaten over the item's use-time like
         // a drink, hiding one renderer segment per audible bite (segmentedBites; segmentHideFromEnd picks the end).
         // Sausage's clip uses its own state hashes (no shared STATE_USE/END). eatLoopState 412676735 is the second
-        // hash EatingRecon logged, a guess for its chew loop. The put-away is done by the ForceCommand cancel.
+        // hash its clip has, a guess for its chew loop. The put-away is done by the ForceCommand cancel.
         private static FoodDef Snack(string id, string root,
             int bites = 1,
             Vector3? barPos = null, Vector3? barRot = null,
@@ -464,8 +458,7 @@ namespace TarkovVR.Source.Player.Interactions
                 bites = bites,
                 drawSound = "Draw",
                 openSounds = openSounds ?? new[] { "Open", "Open2" },
-                // Sprats [SOUND]: Open2@0.547. Open's time wasn't recorded; it is estimated at 0.30 so it lands
-                // inside the trigger squeeze (the sprats pull starts at ~0.26).
+                // Without the clip data: about sprats' event times.
                 openSoundTimes = openSounds == null ? new[] { 0.30f, 0.547f } : null,
                 scoopSound = scoopSound,
                 eatSound = eatSound,
@@ -502,8 +495,7 @@ namespace TarkovVR.Source.Player.Interactions
                 bites = bites,
                 drawSound = "Draw",
                 openSounds = openSounds ?? new[] { "Open" },
-                // Chocolate [SOUND]: the open is one STATE_USE clip, Open@0.259, which lands inside
-                // the trigger squeeze (the bar pull starts at ~0.15). Only valid for the default sound.
+                // Without the clip data: chocolate's event time (the open is one STATE_USE clip).
                 openSoundTimes = openSounds == null ? new[] { 0.259f } : null,
                 scoopSound = null,
                 eatSound = eatSound,
@@ -672,7 +664,7 @@ namespace TarkovVR.Source.Player.Interactions
         // zone latches the hand, and the depth scrubs the reach segment of STATE_USE (the bag mouth widens as you
         // push in). The trigger while deep takes the cracker (foodPieceName) into the reaching hand, and pulling
         // back out completes the take; it is eaten from the left hand. Leaving the zone releases the hand.
-        // bites = reach -> grab -> eat rounds. Defaults = iskra's values from EatingRecon.
+        // bites = reach -> grab -> eat rounds. Defaults = iskra's values.
         private static FoodDef ReachBag(string id, string root, string food,
             int bites = 3,
             Vector3? bagPos = null, Vector3? bagRot = null,
@@ -692,12 +684,11 @@ namespace TarkovVR.Source.Player.Interactions
                 bites = bites,
                 drawSound = "Draw",
                 openSounds = openSounds ?? new[] { "Open" },
-                // Iskra/MRE [SOUND]: one Open event in STATE_OPEN (@0.371 / 0.366), inside the
-                // physical-pull range with PullStart 0.2. Default sound set only.
+                // Without the clip data: iskra's event time.
                 openSoundTimes = openSounds == null ? new[] { 0.37f } : null,
                 scoopSound = scoopSound,
                 eatSound = eatSound,
-                // bag grip = EatingRecon's right-palm average for the bone root (set per food via bagPos/bagRot)
+                // bag grip = iskra's right-palm hold of the bone root (set per food via bagPos/bagRot)
                 baseTuned = bagPos.HasValue,
                 basePos = bagPos ?? V(-0.179f, -0.098f, -0.032f),
                 baseRot = bagRot ?? V(49.8f, 92.7f, 265.2f),
@@ -716,11 +707,10 @@ namespace TarkovVR.Source.Player.Interactions
                 bitePoseTime = bitePoseTime,
             };
 
-        // Names the clip-animated bone the latched hand follows during a pull-open (the lid or pull-key on cans,
-        // the peeling cover on the chocolate). With pullSnapToGrip the index fingertip snaps onto it at the grab.
-        // Chains onto any factory like Zones: OpenGrip(SairaCan(...), "lid_bone"). Without it the latch freezes
-        // where you grabbed. To find the name, complete one pull without it: logOpenMovers logs the bones under
-        // the item that moved most.
+        // Names the clip-animated bone the latched hand follows during a pull-open when there is no open path (a food
+        // without clip data, or FoodData.json missing): the lid or pull-key on cans, the peeling cover on the chocolate.
+        // With pullSnapToGrip the index fingertip snaps onto it at the grab. Chains onto any factory like Zones:
+        // OpenGrip(SairaCan(...), "lid_bone"). Without it the latch freezes where you grabbed.
         // Don't add OpenGrip to drinks with a detachable cap (the cap is pinned to the container until it pops),
         // soda cans, hotrod or aquamari: nothing moves in the scrub range there, so freezing at the grab is right.
         private static FoodDef OpenGrip(FoodDef foodDef, string bone) { foodDef.openGripName = bone; return foodDef; }
@@ -768,19 +758,6 @@ namespace TarkovVR.Source.Player.Interactions
         // renderer per audible bite while held at the mouth, synced to the eaten fraction (segmentHideFromEnd
         // picks the end).
         private static FoodDef Segmented(FoodDef foodDef) { foodDef.segmentedBites = true; return foodDef; }
-
-        // For EatingRecon: the held-item root bone name and the open-state hash of a known food
-        // (the frame and time axis the [HANDPATH] capture must use). null / 0 = no def.
-        public static string LookupRootName(string templateId) => FindDef(templateId)?.rootName;
-        public static int LookupOpenStateHash(string templateId)
-        {
-            FoodDef foodDef = FindDef(templateId);
-            return foodDef == null ? 0 : BuildStyle(foodDef).openStateHash;
-        }
-        // ReachBag only: the arms state the reach scrub seeks in (the time axis a
-        // ReachPath capture must sample on). 0 = not a ReachBag def, no reach capture.
-        public static int LookupReachStateHash(string templateId)
-            => FindDef(templateId)?.kind == FoodKind.ReachBag ? STATE_USE_HASH : 0;
 
         // Moves the reach points of an item held off the palm (bottle cap up high, spout at the mouth). Chains
         // onto any factory: Zones(CanHand(...), eatOffset: V(0f, 0.1f, 0f)). Grips are not changed.

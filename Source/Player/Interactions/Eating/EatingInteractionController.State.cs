@@ -49,7 +49,7 @@ namespace TarkovVR.Source.Player.Interactions
         // false = the authored wrist roll replays too.
         public static bool reachRotationFree = false;
         // The STATE_USE normalizedTime range of the reach. Reset from FoodDef.reachStartTime/reachDeepTime on each spawn, so
-        // values changed between eats are lost: tune them during an eat, then DumpFoodDef prints them for the def.
+        // values changed between eats are lost: tune them during an eat, then put them in the def.
         public static float reachStartTime = 0.02f;
         public static float reachDeepTime = 0.3f;
 
@@ -86,16 +86,12 @@ namespace TarkovVR.Source.Player.Interactions
         public static float openTiltDegrees = 70f;
         // Open-state normalizedTime at pull progress 0; progress 1 maps to pullEndTime. -1 = automatic (where the animator
         // froze after the draw, about 0). The lid scrub, the baked HandPath and the milestone sounds all use this time axis.
-        // Set per food from FoodDef.pullStartTime (PullStart(...)); DumpFoodDef prints it back.
+        // Set per food from FoodDef.pullStartTime (PullStart(...)).
         public static float pullStartTime = -1f;
         // Open-state normalizedTime at pull progress 1, where the hand unlocks. -1 = openReadyTime (the pull covers the whole
         // open). Set it earlier when the end of the clip isn't pull motion; the rest then plays on its own up to openReadyTime.
-        // Set from FoodDef.pullEndTime (PullEnd(...)); DumpFoodDef prints it back.
+        // Set from FoodDef.pullEndTime (PullEnd(...)).
         public static float pullEndTime = -1f;
-        // When a pull-open completes without an OpenGrip bone, log the bones under the held item ranked by how far they
-        // moved: the top one is the bone name to pass to OpenGrip(...). Don't place the hand from the clip's wrist bones:
-        // raw reads return last frame's pinned values, and reads after a forced Animator.Update(0) come back in the wrong frame.
-        public static bool logOpenMovers = false;
         [Tunable("Eating", TunableKind.Log, "Each eat's progress, step by step.", Suggested = true)]
         public static bool logSteps = false;              // each eat's step-by-step progress ("[ManualEat] Opening / Took / Ate ..."); warnings always
         internal static void LogStep(string message) { if (logSteps) Plugin.MyLog.LogInfo(message); }
@@ -241,10 +237,6 @@ namespace TarkovVR.Source.Player.Interactions
         private static Transform actingWristT;      // the latched hand's wrist bone (bone3)
         private static Transform[] fingerAnchors;   // index bone (preferred) or fingertip leaves
         private static bool fingerAnchorResolved;
-        // For logOpenMovers (food with no openGripName): the bones under the held item and their item-local
-        // positions at the first grab, ranked and logged when a pull completes.
-        private static Transform[] moverBones;
-        private static Vector3[] moverStartLocal;
 
         // Reach-into-bag runtime (the ReachBag take, see StepReachTake). Reuses the latch (pullLatch/handLatched, with the IK and
         // bone3 pin aimed at it) but moves it along a rail: the entry point and axis are captured at zone entry, in the holding

@@ -2,7 +2,7 @@
 # Tarkov's events each plays, the rigid holds of its parts in either palm (the grips), the opening palm's path around the held
 # part, the parts that move while it opens, and where the food meets the mouth. Frames are the animation rig's palms
 # (Base HumanLPalm / RPalm) and the held part's own bone, as the runtime uses them.
-# The runtime's part of it goes to Assets/FoodData.json (EatingInteractionController.FoodData reads it).
+# The runtime's part of it goes to Assets/FoodData.json (EatingInteractionController.Data reads it).
 # usage: gen_foods.py [out.json] [template id ...]
 import sys, os, json, math
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

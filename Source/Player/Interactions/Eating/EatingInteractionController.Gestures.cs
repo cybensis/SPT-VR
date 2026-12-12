@@ -427,7 +427,6 @@ namespace TarkovVR.Source.Player.Interactions
         // onOpened. With pullEnd at openReadyTime (the default) the open finishes at once.
         private static void CompleteOpenPull(EatStyle s)
         {
-            ReportOpenMovers(); // logs the lid-bone hint (no-op once reported, or with OpenGrip set)
             EndPull();
             if (PullEndResolved() < openReadyTime - 0.001f)
             {

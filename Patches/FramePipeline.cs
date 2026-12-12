@@ -132,7 +132,6 @@ namespace TarkovVR.Patches
         {
             VRMeleeController.ManageKnifeCollider(__instance);
             EatingPatches.LateZeroProps(__instance);
-            EatingRecon.Tick(__instance);
             ShotgunPatches.LeverHandAfterIk(__instance);
             WeaponRecon.Tick(__instance);
         }

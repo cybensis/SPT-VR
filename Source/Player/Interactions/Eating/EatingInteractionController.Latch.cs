@@ -37,15 +37,6 @@ namespace TarkovVR.Source.Player.Interactions
                     propGrabLocalPos = openGripT.InverseTransformPoint(pullLatch.transform.position);
                 propGrabLocalRot = Quaternion.Inverse(openGripT.rotation) * pullLatch.transform.rotation;
             }
-            // With no OpenGrip bone, snapshot the held item's bones once (the first grab sees the closed pose) so a completed
-            // pull can rank and log the lid bone.
-            else if (logOpenMovers && moverBones == null && baseT != null)
-            {
-                moverBones = baseT.GetComponentsInChildren<Transform>(true);
-                moverStartLocal = new Vector3[moverBones.Length];
-                for (int i = 0; i < moverBones.Length; i++)
-                    moverStartLocal[i] = baseT.InverseTransformPoint(moverBones[i].position);
-            }
             handLatched = true;
         }
 
@@ -322,25 +313,6 @@ namespace TarkovVR.Source.Player.Interactions
             int o = i * 8;
             position = new Vector3(p[o + 1], p[o + 2], p[o + 3]);
             rotation = new Quaternion(p[o + 4], p[o + 5], p[o + 6], p[o + 7]);
-        }
-
-        // With no OpenGrip bone: ranks every bone under the held item by how far it moved (in item space) over the completed
-        // pull and logs the top 3. The winner is the lid bone to pass to OpenGrip(...). One report per eat.
-        private static void ReportOpenMovers()
-        {
-            if (!logOpenMovers || moverBones == null || moverStartLocal == null || baseT == null) return;
-            var ranked = new System.Collections.Generic.List<(float d, string name)>();
-            for (int i = 0; i < moverBones.Length; i++)
-            {
-                Transform t = moverBones[i];
-                if (t == null || t == baseT) continue;
-                ranked.Add(((baseT.InverseTransformPoint(t.position) - moverStartLocal[i]).magnitude, t.name));
-            }
-            ranked.Sort((a, b) => b.d.CompareTo(a.d));
-            var builder = new StringBuilder("[ManualEat] open movers (paste the lid bone into OpenGrip(...)): ");
-            for (int i = 0; i < Mathf.Min(3, ranked.Count); i++) builder.Append($"'{ranked[i].name}' ({ranked[i].d * 100f:F1}cm)  ");
-            Plugin.MyLog.LogInfo(builder.ToString());
-            moverBones = null; moverStartLocal = null;
         }
 
         // Latches the reaching hand onto the rail into the bag mouth. Freezes its palm offset, captures the entry point and the rail
