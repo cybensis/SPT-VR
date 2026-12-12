@@ -188,8 +188,11 @@ namespace TarkovVR.Patches.Core.Player
             // isSprinting here always means the run anim is disabled (anim-enabled sprints returned above)
             float sprintOffset = isSprinting ? sprintShoulderForward : 0f;
 
-            // Calculate neck base position
+            // Calculate neck base position. The rig is pinned to the walked body only after this (LateGunPlacement), so the camera is
+            // where the head will be drawn once that pin is added; without it the shoulders trail a frame of walking behind the hands.
             Vector3 headPos = VRGlobals.VRCam.transform.position;
+            if (shouldersAtPinnedRig)
+                headPos += Source.Player.VRManager.LateGunPlacement.PendingRigPin(__instance.Player);
             Vector3 headForward = VRGlobals.VRCam.transform.forward;
             Vector3 headForwardFlat = new Vector3(headForward.x, 0f, headForward.z).normalized;
 
@@ -286,6 +289,9 @@ namespace TarkovVR.Patches.Core.Player
         // With JoyStickOnly turning the body faces the stick direction, not the head, so aiming with the head turned leaves the
         // shoulders turned wrong and the arm IK twists. The shoulders are turned toward the head so the arm root lines up with the
         // sight line. Amount 0..1 (1 = fully at the head's yaw). Has no effect with head-based turning.
+        [Tunable("Body", TunableKind.Switch, "Shoulders placed where your head is drawn this frame. Off = they trail a frame of walking: "
+            + "behind walking forward, ahead walking back, and outstretched hands come off the gun.")]
+        public static bool shouldersAtPinnedRig = true;
         public static float shoulderHeadYawFollowAmount = 1f;
         public static float shoulderFollowEaseTime = 0.15f;  // s, ease in/out so aiming doesn't pop the shoulders
         private static float shoulderFollowLerp = 0f;

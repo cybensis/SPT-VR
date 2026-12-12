@@ -45,6 +45,18 @@ namespace TarkovVR.Source.Player.VRManager
             rootFree = FreeFrameOf(root);
         }
 
+        // How far the rig's end-of-frame pin (here, HandsPositioner/VRPlayerManager LateUpdate or the camera state) will move it from where
+        // it is now: the body walks after the Update pin, so anything placed from the camera before the pin is a frame of walking behind
+        public static Vector3 PendingRigPin(EFT.Player player)
+        {
+            if (player == null || VRGlobals.emptyHands == null || VRGlobals.camRoot == null || !VRGlobals.inGame || VRGlobals.menuOpen
+                || Interactions.MountedGun.Active)
+                return Vector3.zero;
+            Vector3 pinned = new Vector3(VRGlobals.emptyHands.position.x, player.Transform.position.y + 1.5f, VRGlobals.emptyHands.position.z);
+            Vector3 move = pinned - VRGlobals.camRoot.transform.position;
+            return move.sqrMagnitude <= maxCorrection * maxCorrection ? move : Vector3.zero;
+        }
+
         // Player.IkProcess prefix, run after the other prefixes (IKPatches' airborne zeroing also moves the hands root)
         public static void BeforeArmIk(EFT.Player player)
         {
