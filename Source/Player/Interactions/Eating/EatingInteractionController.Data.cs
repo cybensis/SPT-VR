@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using Newtonsoft.Json;
@@ -42,6 +42,12 @@ namespace TarkovVR.Source.Player.Interactions
 
         private static ClipFood ClipDataFor(FoodDef foodDef)
         {
+            if (foodDef == null) return null;
+            return ClipDataById(foodDef.templateId) ?? (foodDef.dataFrom != null ? ClipDataById(foodDef.dataFrom) : null);
+        }
+
+        private static ClipFood ClipDataById(string templateId)
+        {
             if (!clipFoodsLoaded)
             {
                 clipFoodsLoaded = true;
@@ -55,9 +61,7 @@ namespace TarkovVR.Source.Player.Interactions
                     Plugin.MyLog.LogError($"[ManualEat] No food data ({FOOD_DATA_FILE}): {exception.Message}. Foods keep their Defs values, without paths.");
                 }
             }
-            if (clipFoods == null || foodDef == null) return null;
-            if (clipFoods.TryGetValue(foodDef.templateId, out ClipFood food)) return food;
-            return foodDef.dataFrom != null && clipFoods.TryGetValue(foodDef.dataFrom, out food) ? food : null;
+            return clipFoods != null && templateId != null && clipFoods.TryGetValue(templateId, out ClipFood food) ? food : null;
         }
 
         private static string Palm(Hand hand) => hand == Hand.Dominant ? "R" : "L";

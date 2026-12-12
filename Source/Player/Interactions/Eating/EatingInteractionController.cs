@@ -22,6 +22,7 @@ namespace TarkovVR.Source.Player.Interactions
     //   EatingInteractionController.State.cs     - tunables and per-eat runtime state
     //   EatingInteractionController.Foods.cs     - FoodDef, factories/presets/chain wrappers, the Defs registry
     //   EatingInteractionController.Data.cs      - the clip data (FoodData.json): grips, paths, sounds, finger poses
+    //   EatingInteractionController.Fingers.cs   - each hand's fingers on what it holds (the clip's hold pose)
     //   EatingInteractionController.Props.cs     - prop find/reparent/holders, LateZeroProps, restore, prop actions
     //   EatingInteractionController.Gestures.cs  - EatStyle/BuildStyle + the open/take/eat/drink step machine
     //   EatingInteractionController.Latch.cs     - the hand-latch toolkit (pull latch, bone ride, path replay, reach rail)
@@ -562,6 +563,7 @@ namespace TarkovVR.Source.Player.Interactions
             moverBones = null; moverStartLocal = null;
             playUntil = 0f;
             nextGulpFallback = 0f;
+            ResetClipFingers();
         }
     }
 }

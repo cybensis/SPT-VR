@@ -55,6 +55,10 @@ namespace TarkovVR.Source.Player.Interactions
             public bool clipDataApplied;
             // Grips a Defs line sets itself (tuned in the headset): the clip data doesn't replace them
             public bool baseTuned, spoonTuned, foodTuned, capTuned;
+            // The clip hold the taken piece's fingers come from when the clip names it differently (galette's piece renderer
+            // under its pack_galette bone), or holds it only in another food's clip (iskra's cracker = galette's). Set via
+            // PieceFingers(def, part, from).
+            public string pieceClipPart, pieceClipFood;
             // Where the open path stops (open-state normalizedTime; -1 = the whole state): past it the clip's hand leaves
             // the part (a bottle's hand carries the cap off, which the runtime keeps on until the open is done), so the
             // latched hand holds the last pose. Set via PathEnd(def, t).
@@ -237,7 +241,7 @@ namespace TarkovVR.Source.Player.Interactions
             PullStart(OpenGrip(Wrapper("544fb6cc4bdc2d34748b456e", "item_slickers_LOD0", "sn_CAT", "sn_cover"), "sn_cover"), 0.15f), // Chocolate bar (slickers)
             PullStart(OpenGrip(Bag("5751487e245977207e26a315", "bone_upakovka", "bone_suharik_hold"), "bone_ugol"), 0.31f), // Emelya croutons
             PullStart(OpenGrip(Bag("57347d3d245977448f7b7f61", "bone_upakovka", "bone_suharik_hold"), "bone_ugol"), 0.31f), // Rye croutons
-            Pack("5448ff904bdc2d6f028b456e", "pack_CAT", null, "item_galette_LOD0"), // Galette (crackers)
+            PieceFingers(Pack("5448ff904bdc2d6f028b456e", "pack_CAT", null, "item_galette_LOD0"), "pack_galette"), // Galette (crackers)
             PullStart(OpenGrip(Wrapper("57505f6224597709a92585a9", "item_alyonka_LOD0", "sn_CAT", "sn_cover"), "sn_cover"), 0.15f), // Alyonka chocolate
             PullStart(OpenGrip(Bag("57347d90245977448f7b7f65", "bone_upakovka", "bone_suharik_hold", bites: 4), "bone_oatmeal_ugol_000"), 0.31f), // Oat flakes
             // Tarka: the clip never holds pack_root still in a palm, so its grips stay here
@@ -702,6 +706,7 @@ namespace TarkovVR.Source.Player.Interactions
                 // tuned left-palm piece grip, which uses the same cracker mesh (item_galette_LOD0).
                 foodPos = foodPos ?? V(-0.15f, -0.031f, 0.04f),
                 foodRot = foodRot ?? V(38.4f, 27.3f, 286.7f),
+                pieceClipPart = "pack_galette", pieceClipFood = "5448ff904bdc2d6f028b456e", // its fingers with it
                 openReadyTime = openReadyTime,
                 putAwayStartTime = putAwayStartTime,
                 reachStartTime = reachStartTime,
@@ -722,6 +727,9 @@ namespace TarkovVR.Source.Player.Interactions
 
         // Where the open path stops (see FoodDef.pathEnd). Chains: PathEnd(PullStart(...), 0.74f).
         private static FoodDef PathEnd(FoodDef foodDef, float t) { foodDef.pathEnd = t; return foodDef; }
+
+        // The clip hold for the taken piece's fingers (see FoodDef.pieceClipPart). from = another food's template id.
+        private static FoodDef PieceFingers(FoodDef foodDef, string part, string from = null) { foodDef.pieceClipPart = part; foodDef.pieceClipFood = from; return foodDef; }
 
         // Another food's clip data for a food without its own (see FoodDef.dataFrom).
         private static FoodDef DataFrom(FoodDef foodDef, string templateId) { foodDef.dataFrom = templateId; return foodDef; }

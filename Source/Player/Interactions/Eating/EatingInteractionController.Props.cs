@@ -308,6 +308,8 @@ namespace TarkovVR.Source.Player.Interactions
             DriveLatch();
             DriveReachLatch(); // the ReachBag rail (mutually exclusive with the pull latch)
             DriveLatchRelease(); // reloadStyleLatch: a released hand easing back onto its controller
+            // The fingers after the latch: its fingertip anchor reads the animator's fingers, like the clip it replays
+            ApplyClipFingers();
 
             // Zone debug spheres last, off the final hand/head poses for this frame
             // (self-cleans when debugZones is toggled off mid-eat).
