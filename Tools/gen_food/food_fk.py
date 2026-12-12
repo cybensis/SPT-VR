@@ -105,14 +105,20 @@ class Clip:
         pos, rot, scale = [c.copy() for c in self.tree.local[path]]
         curves = self.curves.get(path)
         if curves:
+            # rotation curves are either euler (attribute 4) or a quaternion (attribute 2: x, y, z, w), by clip
             euler = [None, None, None]
+            quaternion = [None, None, None, None]
             for (attribute, component), keyed in curves.items():
                 v = self.value(keyed, time)
                 if attribute == 1: pos[component] = v
+                elif attribute == 2: quaternion[component] = v
                 elif attribute == 3: scale[component] = v
                 elif attribute == 4: euler[component] = v
             if all(e is not None for e in euler):
                 rot = clipEuler(*euler)
+            elif all(c is not None for c in quaternion):
+                rot = np.array(quaternion)
+                rot /= np.linalg.norm(rot)
         return pos, rot, scale
 
     def pose(self, time):

@@ -2,6 +2,7 @@
 # Tarkov's events each plays, the rigid holds of its parts in either palm (the grips), the opening palm's path around the held
 # part, the parts that move while it opens, and where the food meets the mouth. Frames are the animation rig's palms
 # (Base HumanLPalm / RPalm) and the held part's own bone, as the runtime uses them.
+# The runtime's part of it goes to Assets/FoodData.json (EatingInteractionController.FoodData reads it).
 # usage: gen_foods.py [out.json] [template id ...]
 import sys, os, json, math
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -15,6 +16,26 @@ HOLD_MIN_FRAMES = 8
 PATH_KEYS = 24
 SKIP = ('Base Human', 'Camera_animated', 'Bend_Goal', 'weapon_', 'MuzzleJet', 'fireport', 'shellport', 'smokeport', 'patron_in_weapon',
         'aim_camera', 'mod_muzzle', 'muzzleflash', 'HeatHaze', 'prop_bone', 'mod_aim')
+
+# The part the runtime holds for each food (FoodDef.rootName): the open and reach paths are measured from it
+RUNTIME_ROOTS = {
+    '57347d7224597744596b4e72': 'saira_root', '5673de654bdc2d180f8b456d': 'saira_root', '57347d5f245977448b40fa81': 'saira_root',
+    '57347d9c245977448b40fa85': 'saira_root', '57347da92459774491567cf5': 'saira_root', '57347d692459774491567cf1': 'saira_root',
+    '57347d8724597744596b4e76': 'saira_root', '5734773724597737fd047c14': 'saira_root', '656df4fec921ad01000481a2': 'pack_CAT',
+    '5bc9c29cd4351e003562b8a3': 'sprats_root', '544fb6cc4bdc2d34748b456e': 'item_slickers_LOD0', '5751487e245977207e26a315': 'bone_upakovka',
+    '57347d3d245977448f7b7f61': 'bone_upakovka', '57347d90245977448f7b7f65': 'bone_upakovka', '5448ff904bdc2d6f028b456e': 'pack_CAT',
+    '57505f6224597709a92585a9': 'item_alyonka_LOD0', '65815f0e647e3d7246384e14': 'pack_root', '59e3577886f774176a362503': 'item_sugar_box',
+    '590c5d4b86f774784e1b9c45': 'IFR_CAT', '590c5f0d86f77413997acfab': 'mre_CAT', '57514643245977207f2c2d09': 'tc_root',
+    '60b0f93284c20f0feb453da7': 'tc_root', '5751435d24597720a27126d1': 'tc_root', '575062b524597720a31c09a1': 'tc_root',
+    '5751496424597720a27126da': 'hr_root', '544fb62a4bdc2dfb738b4568': 'tetrapak_root', '575146b724597720a27126d5': 'tetrapak_root',
+    '57513f07245977207e26a311': 'juice_root', '57513fcc24597720a31c09a6': 'juice_root', '57513f9324597720a7128161': 'juice_root',
+    '62a09f32621468534a797acb': 'mod_item', '60098b1705871270cd5352a1': 'mod_item', '5d40407c86f774318526545a': 'mod_item',
+    '614451b71e5874611e2c7ae5': 'mod_item', '5d403f9186f7743cac3f229b': 'mod_item', '5e8f3423fd7471236e6e3b64': 'mod_item',
+    '5c0fa877d174af02a012e1cf': 'fb_root', '5d1b376e86f774252519444e': 'mod_item', '5d1b33a686f7742523398398': 'mod_item',
+    '5448fee04bdc2dbc018b4567': 'mod_item', '5bc9b156d4351e00367fbce9': 'mayo_root', '635a758bfefc88a93f021b8a': 'bone_item_food_sausage',
+}
+PATH_STATES = ('Hands.OUT TO USE', 'Hands.USE')   # the open (USE on the bars) and the reach into a bag
+RUNTIME_PATH_KEYS = 48
 
 def r(value, digits=4): return [round(float(v), digits) for v in value]
 
@@ -123,6 +144,27 @@ def openPath(frames, holder, opener, root):
         keys.append((frames[i]['t'], p, q))
     return [[round(t, 3)] + r(p, 3) + r(q, 4) for t, p, q in keys]
 
+def fingerPaths(tree, palm):
+    side = 'L' if palm.endswith('LPalm') else 'R'
+    paths = [palm]
+    for finger in range(1, 6):
+        path = palm
+        for joint in range(1, 4):
+            path = f'{path}/Base Human{side}Digit{finger}{joint}'
+            if path not in tree.local:
+                return None
+            paths.append(path)
+    return paths
+
+def holdFingers(clip, joints, start, end):
+    # The 16 local rotations (palm, then Digit1..3 of each finger) at the hold's most typical frame, as unity eulers: the
+    # format the weapon code's finger appliers take
+    times = np.linspace(start, end, max(2, int((end - start) * clip.length / STEP) + 1)) * clip.length
+    poses = [[clip.localAt(j, time)[1] for j in joints] for time in times]
+    def distance(a, b): return sum(fk.angle(x, y) for x, y in zip(a[1:], b[1:]))
+    best = min(range(len(poses)), key=lambda i: sum(distance(poses[i], other) for other in poses[::max(1, len(poses) // 24)]))
+    return [round(v, 2) for q in poses[best] for v in fk.unityEuler(q)]
+
 def generate(food):
     env = fa.load(food['container'])
     tree = fk.Tree(env)
@@ -142,10 +184,26 @@ def generate(food):
             continue
         clip = fk.Clip(reader, tree)
         frames = sampleState(tree, clip, items, palms, camera)
+        joints = {side: fingerPaths(tree, palm) for side, palm in palms.items()}
         entry = dict(name=state['name'], hash=state['hash'], clip=state['clip'], length=round(clip.length, 3),
                      sounds=[[round(e['time'], 3), e['value']] for e in state['events'] if e['name'] == 'Sound' and e['enabled']],
                      events=[[round(e['time'], 3), e['name'], e['value']] for e in state['events'] if e['name'] != 'Sound'],
                      holds=holdsIn(frames, items, palms, tree))
+        for hold in entry['holds']:
+            if joints[hold['palm']]:
+                hold['fingers'] = holdFingers(clip, joints[hold['palm']], hold['start'], hold['end'])
+        # Both palms' paths around the part the runtime holds (its open and its reach into a bag), at even times
+        runtimeRoot = tree.find(RUNTIME_ROOTS[food['id']], under=weapon) if food['id'] in RUNTIME_ROOTS else None
+        if runtimeRoot and state['name'] in PATH_STATES:
+            entry['paths'] = {}
+            for side, palm in palms.items():
+                keys = []
+                for i in np.linspace(0, len(frames) - 1, RUNTIME_PATH_KEYS).round().astype(int):
+                    p, q = rel(frames[i], runtimeRoot, palm)
+                    if keys and np.dot(q, keys[-1][4:8]) < 0:
+                        q = -q
+                    keys.append([round(frames[i]['t'], 4)] + r(p, 4) + r(q, 4))
+                entry['paths'][side] = keys
         # The held part this state opens: the longest hold; the opener = the other palm, if it comes near it
         if entry['holds']:
             # the container: the held part with the most under it, then the longest held
@@ -171,6 +229,39 @@ def generate(food):
         out['states'].append(entry)
     return out
 
+def runtimeData(result):
+    # What EatingInteractionController.FoodData uses, by template id: each state's hash and length, its sounds, the
+    # holds (palm frame, with the finger pose; per state the longest of each part in each palm, at least MIN_HOLD s) and
+    # the paths of the palm that doesn't hold the runtime's part (flat t, position, quaternion keys)
+    MIN_HOLD = 0.2
+    out = {}
+    for food in result:
+        if 'error' in food:
+            continue
+        root = RUNTIME_ROOTS.get(food['id'])
+        states = [s for s in food['states'] if 'BREAK' not in s['name']]
+        holds, paths = [], {}
+        for s in states:
+            best = {}
+            for h in s['holds']:
+                part = h['part'].split('/')[-1]
+                length = (h['end'] - h['start']) * s['length']
+                if length >= MIN_HOLD and (length > best.get((part, h['palm']), (0, None))[0]):
+                    best[(part, h['palm'])] = (length, h)
+            for (part, palm), (_, h) in best.items():
+                holds.append(dict(state=s['name'], palm=palm, part=part, start=h['start'], end=h['end'], position=h['position'],
+                                  rotation=h['rotation'], fingers=[round(v, 1) for v in h['fingers']] if h.get('fingers') else None))
+            if s.get('paths'):
+                rootHolds = [h for h in s['holds'] if h['part'].split('/')[-1] == root]
+                holder = max(rootHolds, key=lambda h: h['end'] - h['start'])['palm'] if rootHolds else None
+                paths[s['name']] = {side: [v for key in keys for v in [key[0]] + [round(x, 3) for x in key[1:4]] + key[4:8]]
+                                    for side, keys in s['paths'].items() if side != holder}
+        out[food['id']] = dict(name=food['name'], states={s['name']: s['hash'] for s in states},
+                               lengths={s['name']: s['length'] for s in states},
+                               sounds={s['name']: [dict(t=t, s=name) for t, name in s['sounds']] for s in states if s['sounds']},
+                               holds=holds, paths=paths)
+    return out
+
 if __name__ == '__main__':
     outPath = sys.argv[1] if len(sys.argv) > 1 else 'out/foods.json'
     only = set(sys.argv[2:])
@@ -188,3 +279,7 @@ if __name__ == '__main__':
     os.makedirs(os.path.dirname(outPath) or '.', exist_ok=True)
     json.dump(result, open(outPath, 'w'), indent=1)
     print('foods', len(result))
+    if not only:
+        runtimePath = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'Assets', 'FoodData.json')
+        json.dump(runtimeData(result), open(runtimePath, 'w'), separators=(',', ':'))
+        print('runtime data', os.path.getsize(runtimePath), 'bytes')

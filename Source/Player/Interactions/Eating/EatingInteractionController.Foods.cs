@@ -5,9 +5,9 @@ using TarkovVR.Source.Dev;
 
 namespace TarkovVR.Source.Player.Interactions
 {
-    // The food data model and registry: FoodDef, the archetype factories, shape presets
-    // and chain wrappers that build it, the Defs table (one line per food), and
-    // DumpFoodDef, which prints a tuned line ready to paste back into Defs.
+    // The food data model and registry: FoodDef, the archetype factories, shape presets and chain wrappers that build
+    // it, and the Defs table (one line per food). The clip data (EatingInteractionController.Data) fills in the grips,
+    // paths and open sounds.
     internal static partial class EatingInteractionController
     {
         //--- Per-item definitions ---------------------------------------------------
@@ -50,19 +50,26 @@ namespace TarkovVR.Source.Player.Interactions
         private sealed class FoodDef
         {
             public string templateId;
+            // Another food's clip data when this one has none (the same rig: duck pate = tushonka's saira can)
+            public string dataFrom;
+            public bool clipDataApplied;
+            // Grips a Defs line sets itself (tuned in the headset): the clip data doesn't replace them
+            public bool baseTuned, spoonTuned, foodTuned, capTuned;
+            // Where the open path stops (open-state normalizedTime; -1 = the whole state): past it the clip's hand leaves
+            // the part (a bottle's hand carries the cap off, which the runtime keeps on until the open is done), so the
+            // latched hand holds the last pose. Set via PathEnd(def, t).
+            public float pathEnd = -1f;
             public FoodKind kind = FoodKind.CannedFood;
             public string rootName;       // the held prop (can for cans; the bar for handheld)
             public string spoonName;      // utensil; null/empty = grabbed by hand (no spoon)
             public string foodPieceName;  // the bite that appears on the utensil/hand (cans)
             public string capName;            // the drink cap if it has one
-            // Clip-animated bone the latched hand follows during a pull-open (the can's lid or pull-key bone, the
-            // wrapper cover). Set via OpenGrip(def, "bone"). null = the latch freezes where you grabbed.
-            // logOpenMovers finds the name.
+            // Clip-animated bone the latched hand follows during a pull-open when there's no open path (the can's lid or
+            // pull-key bone, the wrapper cover). Set via OpenGrip(def, "bone"). null = the latch freezes where you grabbed.
             public string openGripName;
-            // Baked open-hand path: the opening palm's pose relative to the held item root, sampled from the vanilla
-            // open animation by EatingRecon ([HANDPATH], with the Manual Eating setting off). 8 floats per key: t,
-            // px,py,pz, qx,qy,qz,qw (t = normalizedTime in the open state, ascending). When set, it drives the latch
-            // instead of the OpenGrip bone. Set via HandPath(def, ...floats).
+            // The opening palm's pose relative to the held item root in the open clip, from the clip data (FoodData.json).
+            // 8 floats per key: t, px,py,pz, qx,qy,qz,qw (t = normalizedTime in the open state, ascending). It drives the
+            // latch instead of the OpenGrip bone.
             public float[] openHandPath;
             // Drink: the cap group stays attached to the bottle (a hinged flip-top, e.g. moonshine's "hinge")
             // instead of detaching to the free hand. Its child bones still animate the flip open in place.
@@ -86,8 +93,8 @@ namespace TarkovVR.Source.Player.Interactions
             public string scoopSound;     // played when the food is taken (scoop / grab)
             public string eatSound;       // played on each bite
 
-            // Grip = the hold pose local to the palm bone (measured; see EatingRecon [GRIP]). Tune it live
-            // on the holder GameObjects in Unity Explorer.
+            // Grip = the hold pose local to the palm bone. From the clip data unless the Defs line sets it (the
+            // *Tuned flags); these are the fallbacks for a food without data.
             public Vector3 basePos;        // base in the off (left) hand
             public Vector3 baseRot;
             public Vector3 spoonPos;      // utensil in the main (right) hand (HasSpoon only)
@@ -113,9 +120,8 @@ namespace TarkovVR.Source.Player.Interactions
             // The physical open gesture (see OpenGestureKind). Set via OpenWith(def, kind). The drink presets set
             // Tilt for every capped or hinged Bottle, JuiceBottle and SodaCan (capless bottles stay Pull).
             public OpenGestureKind openGesture = OpenGestureKind.Pull;
-            // Authored STATE_OPEN normalizedTime of each openSound event, parallel to openSounds, from EatingRecon's
-            // [SOUND] log. null = evenly spaced estimates, which never reach the trigger-squeeze range. Times past
-            // pullEndTime are left to the clip's own events while it plays on. Set via SoundTimes(def, t...).
+            // Open-state normalizedTime of each openSound event, parallel to openSounds, from the clip data. null =
+            // evenly spaced estimates. Times past pullEndTime are left to the clip's own events while it plays on.
             public float[] openSoundTimes;
 
             // deterministicGesture: each take/bite snaps the animator to a fixed (state, time), so every round
@@ -130,9 +136,9 @@ namespace TarkovVR.Source.Player.Interactions
             // the hand still outside). The live statics are re-seeded from here every spawn, so tune them mid-eat.
             public float reachStartTime = 0.02f;
             public float reachDeepTime = 0.3f;
-            // Baked reach-hand path (ReachBag): like openHandPath, but sampled from the vanilla STATE_USE reach
-            // segment, with t = STATE_USE normalizedTime (the axis the reach scrub seeks on). DriveReachLatch replays
-            // it at the scrub time; null = a straight line. Set via ReachPath(def, ...floats).
+            // Reach-hand path (ReachBag): like openHandPath, from the clip's STATE_USE reach segment, with t = STATE_USE
+            // normalizedTime (the axis the reach scrub seeks on). DriveReachLatch replays it at the scrub time; null = a
+            // straight line.
             public float[] reachHandPath;
 
             // Eat by time instead of bites: hold the item at the mouth and its resource drains over the use-time,
@@ -181,16 +187,16 @@ namespace TarkovVR.Source.Player.Interactions
             public bool HasCap => !string.IsNullOrEmpty(capName);
         }
 
-        // Default zone radii. Used by the FoodDef initializers above and by ZoneArgs' "changed from the default"
-        // checks, so DumpFoodDef only prints a radius a food actually overrides.
+        // Default zone radii (the FoodDef initializers above).
         private const float DefaultOpenZoneRadius = 0.10f;
         private const float DefaultTakeZoneRadius = 0.10f;
         private const float DefaultEatZoneRadius = 0.08f;
 
         // ===== Food registry ====================================================
         // Adding a food is one line: pick the archetype factory (or a shape preset that wraps it:
-        // SairaCan/BigCan, SodaCan/TetraPak/Bottle) and pass the template id and whatever differs.
-        // EatingRecon prints a line ready to paste; DumpFoodDef() prints one with the live tuning.
+        // SairaCan/BigCan, SodaCan/TetraPak/JuiceBottle/Bottle) and pass the template id and whatever differs.
+        // Grips, the open/reach paths and the open sounds come from the clip data (Tools/gen_food -> FoodData.json;
+        // a new food's root goes in gen_foods.py's RUNTIME_ROOTS); a grip passed here overrides the data's.
         //   CanSpoon - can in the left hand, lid roll, spoon scoops with the right (tushonka)
         //   CanHand  - the same without a spoon: the right hand takes the food (sprats)
         //   Wrapper  - bar in the right hand, the left hand peels the wrapper (chocolate)
@@ -204,8 +210,8 @@ namespace TarkovVR.Source.Player.Interactions
         // Item held off the palm? Wrap it in Zones(...): Zones(CanHand(...), eatOffset: V(0f, 0.1f, 0f)).
         // A new archetype:
         // 1. add a FoodKind value
-        // 2. add a BuildStyle case   ← the gesture behavior (hand roles + hooks)
-        // 3. add a Setup* Props method + a LateZeroProps case   ← the prop wiring
+        // 2. add a BuildStyle case   <- the gesture behavior (hand roles + hooks)
+        // 3. add a Setup* Props method + a LateZeroProps case   <- the prop wiring
         // 4. add a factory
 
         // Zone offset axes (palm facing up): +X moves the trigger point left, -X right; +Y down, -Y up; +Z forward, -Z back.
@@ -216,143 +222,127 @@ namespace TarkovVR.Source.Player.Interactions
             SairaCan("5673de654bdc2d180f8b456d"), // Saury
             SairaCan("57347d5f245977448b40fa81"), // Humpback salmon
             SairaCan("57347d9c245977448b40fa85"), // Herring
-            SairaCan("69774bb0a247161ff1068335"), // Duck pate
+            SairaCan("69774bb0a247161ff1068335"), // Duck pate (not in SPT 4.1's items: tushonka's data)
             BigCan("57347da92459774491567cf5"),   // Tushonka (big can)
             BigCan("57347d692459774491567cf1"),   // Peas
             BigCan("57347d8724597744596b4e76"),   // Squash
             Noodles("656df4fec921ad01000481a2"), // Rolton noodles (all wiring in the Noodles preset)
-            PullStart(HandPath(OpenGrip(CanHand("5bc9c29cd4351e003562b8a3", "sprats_root", "sprats_foodpiece"), "sprats_key"), SpratsOpenPath), 0.26f), // Sprats
-            PullEnd(PullStart(HandPath(OpenGrip(CanSpoon("67586b7e49c2fa592e0d8ed9", "salad_root", "saira_spoon", "salad_foodpiece",
+            PullStart(OpenGrip(CanHand("5bc9c29cd4351e003562b8a3", "sprats_root", "sprats_foodpiece"), "sprats_key"), 0.26f), // Sprats
+            // Salad: no clip data (SPT 4.1's item has no use prefab), so its grips stay here and the latch rides the lid bone
+            PullEnd(PullStart(OpenGrip(CanSpoon("67586b7e49c2fa592e0d8ed9", "salad_root", "saira_spoon", "salad_foodpiece",
                 canPos: V(-0.115f, -0.025f, -0.014f), canRot: V(79.5f, 243.3f, 321f),
                 spoonPos: V(-0.112f, -0.07f, -0.012f), spoonRot: V(22.3f, 153.2f, 138.7f)),
-                "salad_cover_root"), SaladOpenPath), 0.21f), 0.6f),
+                "salad_cover_root"), 0.21f), 0.6f),
             //--- Bars / bags / packs ----------------------------------------------
-            PullStart(HandPath(OpenGrip(Wrapper("544fb6cc4bdc2d34748b456e", "item_slickers_LOD0", "sn_CAT", "sn_cover"), "sn_cover"), ChocolateOpenPath), 0.15f), // Chocolate bar (slickers)
-            PullStart(HandPath(OpenGrip(Bag("5751487e245977207e26a315", "bone_upakovka", "bone_suharik_hold"), "bone_ugol"), CroutonOpenPath), 0.31f), // Emelya croutons
-            PullStart(HandPath(OpenGrip(Bag("57347d3d245977448f7b7f61", "bone_upakovka", "bone_suharik_hold"), "bone_ugol"), CroutonOpenPath), 0.31f), // Rye croutons
-            HandPath(Pack("5448ff904bdc2d6f028b456e", "pack_CAT", null, "item_galette_LOD0"), GaletteOpenPath), // Galette (crackers)
-            SoundTimes(PullStart(HandPath(OpenGrip(Wrapper("57505f6224597709a92585a9", "item_alyonka_LOD0", "sn_CAT", "sn_cover",
-                barPos: V(-0.122f, -0.059f, -0.028f), barRot: V(19f, 146.5f, 10f),
-                coverPos: V(-0.136f, -0.076f, 0.038f), coverRot: V(3.9f, 60.9f, 356.3f)), "sn_cover"), AlyonkaOpenPath), 0.15f), 0.258f),
-            PullStart(HandPath(OpenGrip(Bag("57347d90245977448f7b7f65", "bone_upakovka", "bone_suharik_hold", bites: 4,
-                bagPos: V(-0.145f, -0.039f, -0.053f), bagRot: V(1.7f, 193.1f, 268.9f)), "bone_oatmeal_ugol_000"), OatmealOpenPath), 0.31f),
-            Timed(PullStart(HandPath(Wrapper("65815f0e647e3d7246384e14", "pack_root", null, "pack_cover00", bites: 1,
+            PullStart(OpenGrip(Wrapper("544fb6cc4bdc2d34748b456e", "item_slickers_LOD0", "sn_CAT", "sn_cover"), "sn_cover"), 0.15f), // Chocolate bar (slickers)
+            PullStart(OpenGrip(Bag("5751487e245977207e26a315", "bone_upakovka", "bone_suharik_hold"), "bone_ugol"), 0.31f), // Emelya croutons
+            PullStart(OpenGrip(Bag("57347d3d245977448f7b7f61", "bone_upakovka", "bone_suharik_hold"), "bone_ugol"), 0.31f), // Rye croutons
+            Pack("5448ff904bdc2d6f028b456e", "pack_CAT", null, "item_galette_LOD0"), // Galette (crackers)
+            PullStart(OpenGrip(Wrapper("57505f6224597709a92585a9", "item_alyonka_LOD0", "sn_CAT", "sn_cover"), "sn_cover"), 0.15f), // Alyonka chocolate
+            PullStart(OpenGrip(Bag("57347d90245977448f7b7f65", "bone_upakovka", "bone_suharik_hold", bites: 4), "bone_oatmeal_ugol_000"), 0.31f), // Oat flakes
+            // Tarka: the clip never holds pack_root still in a palm, so its grips stay here
+            Timed(PullStart(Wrapper("65815f0e647e3d7246384e14", "pack_root", null, "pack_cover00", bites: 1,
                 barPos: V(-0.125f, -0.084f, -0.041f), barRot: V(345.9f, 190.3f, 107.7f),
-                coverPos: V(-0.106f, -0.06f, -0.006f), coverRot: V(296.5f, 345f, 246f)), TarkaOpenPath), 0.000f)),
-            SoundTimes(PullStart(HandPath(Zones(CanHand("59e3577886f774176a362503", "item_sugar_box", "sugar_piece_000",
-                canPos: V(-0.132f, -0.072f, -0.052f), canRot: V(359.3f, 130.2f, 3.5f),
+                coverPos: V(-0.106f, -0.06f, -0.006f), coverRot: V(296.5f, 345f, 246f)), 0.000f)),
+            // Sugar: the cubes' grips were tuned in the headset
+            PullStart(Zones(CanHand("59e3577886f774176a362503", "item_sugar_box", "sugar_piece_000",
                 foodPos: V(-0.143f, -0.041f, -0.023f), foodRot: V(291.9f, 166.6f, 315.2f),
                 food2: "sugar_piece_001", food2Pos: V(-0.137f, -0.039f, -0.012f), food2Rot: V(291.9f, 188.5f, 0.1f),
-                glue: "sugar_piecese",
-                openSounds: new[] { "Open", "Open1" }),
-                openOffset: V(0f, 0f, -0.14f), takeOffset: V(0f, 0f, -0.14f)), SugarOpenPath), 0.24f), 0.233f, 0.606f),
-            PullStart(ReachPath(HandPath(Zones(ReachBag("590c5d4b86f774784e1b9c45", "IFR_CAT", "ifr_galette",
-                bagPos: V(-0.179f, -0.098f, -0.032f), bagRot: V(49.8f, 92.7f, 265.2f)),
-                openOffset: V(0f, 0f, -0.02f), takeOffset: V(0f, 0f, -0.02f), takeRadius: 0.20f), IskraOpenPath), IskraReachPath), 0.2f),
-            PullStart(ReachPath(HandPath(Zones(ReachBag("590c5f0d86f77413997acfab", "mre_CAT", "mre_galette", bites: 3,
-                bagPos: V(-0.148f, -0.076f, -0.037f), bagRot: V(49.7f, 92.6f, 272.5f)),
-                openOffset: V(0f, 0f, -0.02f), takeOffset: V(0f, 0f, -0.02f), takeRadius: 0.20f), MreOpenPath), MreReachPath), 0.2f),
+                glue: "sugar_piecese"),
+                openOffset: V(0f, 0f, -0.14f), takeOffset: V(0f, 0f, -0.14f)), 0.24f),
+            PullStart(Zones(ReachBag("590c5d4b86f774784e1b9c45", "IFR_CAT", "ifr_galette"), // Iskra ration
+                openOffset: V(0f, 0f, -0.02f), takeOffset: V(0f, 0f, -0.02f), takeRadius: 0.20f), 0.2f),
+            PullStart(Zones(ReachBag("590c5f0d86f77413997acfab", "mre_CAT", "mre_galette", bites: 3), // MRE
+                openOffset: V(0f, 0f, -0.02f), takeOffset: V(0f, 0f, -0.02f), takeRadius: 0.20f), 0.2f),
             //--- Drinks (open, then HOLD at the mouth; capped bottles recap to stop) ---
             SodaCan("57514643245977207f2c2d09"),  // Tar Cola
             SodaCan("60b0f93284c20f0feb453da7"),  // Rat Cola
             SodaCan("5751435d24597720a27126d1"),  // Max Energy
             SodaCan("575062b524597720a31c09a1"),  // Green tea
-            OpenWith(PullStart(HandPath(Drink("5751496424597720a27126da", "hr_root", null, // Hotrod (its own rig; held right)
-                drinkPos: V(-0.098f, -0.055f, 0.038f), drinkRot: V(0.6f, 193.3f, 295.2f)), HotrodOpenPath), 0.16f),
-                OpenGestureKind.Tilt), // can tab tips open, like the sodas
+            OpenWith(PullStart(Drink("5751496424597720a27126da", "hr_root", null), 0.16f), OpenGestureKind.Tilt), // Hotrod (its own rig; the can tab tips open)
             TetraPak("544fb62a4bdc2dfb738b4568"), // Pineapple juice
             TetraPak("575146b724597720a27126d5"), // Milk
             JuiceBottle("57513f07245977207e26a311"), // Apple juice
             JuiceBottle("57513fcc24597720a31c09a6"), // Vitajuice
             JuiceBottle("57513f9324597720a7128161"), // Grandma's juice
-            PullStart(HandPath(OpenGrip(CanSpoon("5734773724597737fd047c14", "saira_root", null, null, bites: 2,
-                canPos: V(-0.125f, -0.056f, 0.02f), canRot: V(358.3f, 326.2f, 73.1f), eatSound: "Drink"), "saira_key"), CondMilkOpenPath), 0.21f),
-            PullStart(HandPath(Bottle("62a09f32621468534a797acb", // Pevko Beer
-                position: V(-0.113f, -0.065f, 0.064f), rotation: V(6.8f, 349.4f, 278.3f),
-                capPos: V(-0.109f, -0.036f, -0.049f), capRot: V(280.1f, 87.5f, 39.1f)), BeerOpenPath), 0.35f),
-            PullStart(HandPath(OpenGrip(Bottle("60098b1705871270cd5352a1", cap: false, // Emergency water ration
-                position: V(-0.09f, -0.092f, -0.005f), rotation: V(14.6f, 44.2f, 56.9f)), "ration3"), RationOpenPath), 0.27f),
-            PullStart(HandPath(Bottle("5d40407c86f774318526545a", // Vodka
-                position: V(-0.114f, -0.064f, 0.062f), rotation: V(7.6f, 349.2f, 278f),
-                capPos: V(-0.111f, -0.04f, -0.043f), capRot: V(280f, 85.4f, 60.4f)), VodkaOpenPath), 0.3f),
-            PullStart(HandPath(Bottle("5d403f9186f7743cac3f229b", // Whiskey
-                position: V(-0.098f, -0.058f, 0.017f), rotation: V(341.6f, 347.4f, 287.6f),
-                capPos: V(-0.111f, -0.04f, -0.044f), capRot: V(279.6f, 85.1f, 71.6f)), WhiskeyOpenPath), 0.44f),
-            PullStart(HandPath(Bottle("5e8f3423fd7471236e6e3b64", // Kvas (same plastic-bottle shape as the water bottle)
-                position: V(-0.128f, -0.051f, -0.03f), rotation: V(13.2f, 353.2f, 248.1f),
-                capPos: V(-0.121f, -0.042f, -0.052f), capRot: V(283.4f, 36.7f, 169.3f)), KvasOpenPath), 0.29f),
-            OpenWith(PullStart(HandPath(Drink("5c0fa877d174af02a012e1cf", "fb_root", null, // Aquamari filter bottle
-                drinkPos: V(-0.073f, -0.059f, -0.091f), drinkRot: V(358.7f, 335.1f, 338.7f),
-                holdInOffHand: true), AquamariOpenPath), 0.33f),
-                OpenGestureKind.Tilt),
-            PullStart(HandPath(OpenGrip(Bottle("5d1b376e86f774252519444e", hingedCap: "hinge", // Moonshine
-                position: V(-0.116f, -0.065f, 0.062f), rotation: V(7.6f, 349.6f, 278.2f)), "cap"), MoonshineOpenPath), 0.27f),
-            PullStart(HandPath(Zones(Bottle("5d1b33a686f7742523398398", // Superwater
-                position: V(-0.021f, -0.175f, 0.067f), rotation: V(300.7f, 264f, 89.6f),
-                capPos: V(-0.118f, -0.048f, -0.006f), capRot: V(276.7f, 118.7f, 315.4f)), 
-                openOffset: V(0f, 0f, 0.1f), takeOffset: V(0f, 0f, 0.1f)), SuperwaterOpenPath), 0.31f),
-            PullStart(HandPath(Bottle("5448fee04bdc2dbc018b4567", // Water bottle (60/60 — drinks down partially)
-                position: V(-0.128f, -0.051f, -0.031f), rotation: V(13.3f, 353f, 248f),
-                capPos: V(-0.121f, -0.043f, -0.053f), capRot: V(283.4f, 35.5f, 162.8f)), WaterBottleOpenPath), 0.29f),         
-            OpenWith(SoundTimes(PullStart(HandPath(Drink("5bc9b156d4351e00367fbce9", "mayo_root", "mayo_cap",
-                drinkPos: V(-0.109f, -0.055f, 0.026f), drinkRot: V(358.6f, 199.1f, 301.5f),
-                capPos: V(-0.124f, -0.04f, 0.035f), capRot: V(274.2f, 79.4f, 303.5f)), MayoOpenPath), 0.11f), 0.358f), OpenGestureKind.Tilt),                    
-            Snack("635a758bfefc88a93f021b8a", "bone_item_food_sausage"),          
+            PathEnd(PullStart(OpenGrip(CanSpoon("5734773724597737fd047c14", "saira_root", null, null, bites: 2, eatSound: "Drink"), "saira_key"), 0.21f), 0.70f), // Condensed milk
+            PathEnd(PullStart(Bottle("62a09f32621468534a797acb"), 0.35f), 0.85f), // Pevko Beer
+            PullStart(OpenGrip(Bottle("60098b1705871270cd5352a1", cap: false), "ration3"), 0.27f), // Emergency water ration
+            PathEnd(PullStart(Bottle("5d40407c86f774318526545a"), 0.3f), 0.74f), // Vodka
+            PathEnd(PullStart(Bottle("614451b71e5874611e2c7ae5"), 0.3f), 0.74f), // Vodka (bad)
+            PathEnd(PullStart(Bottle("5d403f9186f7743cac3f229b"), 0.44f), 0.79f), // Whiskey
+            PathEnd(PullStart(Bottle("5e8f3423fd7471236e6e3b64"), 0.29f), 0.82f), // Kvas (same plastic-bottle shape as the water bottle)
+            OpenWith(PathEnd(PullStart(Drink("5c0fa877d174af02a012e1cf", "fb_root", null, holdInOffHand: true), 0.33f), 0.74f), OpenGestureKind.Tilt), // Aquamari filter bottle
+            PathEnd(PullStart(OpenGrip(Bottle("5d1b376e86f774252519444e", hingedCap: "hinge"), "cap"), 0.27f), 0.54f), // Moonshine
+            // Superwater: the bottle's grip was tuned in the headset
+            PullStart(Zones(Bottle("5d1b33a686f7742523398398",
+                position: V(-0.021f, -0.175f, 0.067f), rotation: V(300.7f, 264f, 89.6f)),
+                openOffset: V(0f, 0f, 0.1f), takeOffset: V(0f, 0f, 0.1f)), 0.31f),
+            PathEnd(PullStart(Bottle("5448fee04bdc2dbc018b4567"), 0.29f), 0.82f), // Water bottle (60/60, drinks down partially)
+            OpenWith(PathEnd(PullStart(Drink("5bc9b156d4351e00367fbce9", "mayo_root", "mayo_cap"), 0.11f), 0.60f), OpenGestureKind.Tilt), // Mayonnaise
+            Snack("635a758bfefc88a93f021b8a", "bone_item_food_sausage"), // Sausage
         };
 
         // --- Canned-food shapes ------------------------------------------------
         // Every small can uses the saira rig (root/spoon/foodpiece); big cans also move the reach zones out for
-        // the larger body. PullStart 0.21 = the path key where the hand reaches the can (the lid-roll "Open" sounds
-        // begin at ~0.23). PullEnd 0.6 = the lid is fully rolled: the SairaOpenPath keys past ~0.6 are the clip's
-        // reach for the spoon, which plays on its own up to openReadyTime after the hand unlocks.
+        // the larger body. PullStart 0.21 = where the hand reaches the can (the lid-roll "Open" sounds begin at
+        // ~0.23). PullEnd 0.6 = the lid is fully rolled: past it the clip reaches for the spoon, which plays on its
+        // own up to openReadyTime after the hand unlocks.
         private static FoodDef SairaCan(string id, int bites = 3)
-            => PullEnd(PullStart(HandPath(OpenGrip(CanSpoon(id, "saira_root", "saira_spoon", "saira_foodpiece", bites: bites), "saira_key"), SairaOpenPath), 0.21f), 0.6f);
+            => DataFrom(PullEnd(PullStart(OpenGrip(CanSpoon(id, "saira_root", "saira_spoon", "saira_foodpiece", bites: bites), "saira_key"), 0.21f), 0.6f),
+                "57347d7224597744596b4e72");
 
         private static FoodDef BigCan(string id, int bites = 3)
-            => PullEnd(PullStart(HandPath(OpenGrip(Zones(CanSpoon(id, "saira_root", "saira_spoon", "saira_foodpiece", bites: bites, bigCan: true),
-                openOffset: V(0f, 0f, 0.05f), takeOffset: V(0f, 0f, 0.05f)), "saira_key"), SairaOpenPath), 0.21f), 0.6f);
+            => DataFrom(PullEnd(PullStart(OpenGrip(Zones(CanSpoon(id, "saira_root", "saira_spoon", "saira_foodpiece", bites: bites, bigCan: true),
+                openOffset: V(0f, 0f, 0.05f), takeOffset: V(0f, 0f, 0.05f)), "saira_key"), 0.21f), 0.6f),
+                "57347da92459774491567cf5");
 
         // --- Drink container shapes --------------------------------------------
-        // One preset per container model, holding that shape's prop names and measured grips, so the registry stays
-        // one short line per drink. A bottle that needs its own grip passes pos/rot; a drink the vanilla
-        // animation holds in the left hand passes holdInOffHand: true (the cap hand switches too).
+        // One preset per container model, holding that shape's prop names, so the registry stays one short line per
+        // drink. A bottle that needs its own grip passes pos/rot; a drink the vanilla animation holds in the left hand
+        // passes holdInOffHand: true (the cap hand switches too).
         private static FoodDef SodaCan(string id,
             Vector3? position = null, Vector3? rotation = null, bool holdInOffHand = false, float drinkSeconds = 0f)
-            => OpenWith(PullEnd(PullStart(HandPath(Drink(id, "tc_root", null, position, rotation, holdInOffHand: holdInOffHand, drinkSeconds: drinkSeconds), SodaOpenPath), 0.16f), 0.4f),
+            => OpenWith(PullEnd(PullStart(Drink(id, "tc_root", null, position, rotation, holdInOffHand: holdInOffHand, drinkSeconds: drinkSeconds), 0.16f), 0.4f),
                 OpenGestureKind.Tilt); // the tab opens by tilting the hand (like aquamari). Not the Trigger kind:
                                        // it sweeps the scrub in one frame and teleports the latched hand
 
-        // TetraPak carton: held in the right hand, no cap (you tear the corner). Default grip =
-        // milk's measured tetrapak_root in the right palm (the same for every carton).
+        // TetraPak carton: held in the right hand, no cap (you tear the corner). The fallback grip = milk's.
         private static FoodDef TetraPak(string id,
             Vector3? position = null, Vector3? rotation = null, bool holdInOffHand = false, float drinkSeconds = 0f)
-            => PullStart(HandPath(Zones(Drink(id, "tetrapak_root", null,
+        {
+            FoodDef foodDef = PathEnd(PullStart(Zones(Drink(id, "tetrapak_root", null,
                 position ?? V(-0.102f, -0.071f, 0.058f), rotation ?? V(78.6f, 280.7f, 351.4f),
                 holdInOffHand: holdInOffHand, drinkSeconds: drinkSeconds),
-                openOffset: V(0f, 0f, -0.05f), takeOffset: V(0f, 0f, -0.05f))
-                , TetraPakOpenPath), 0.08f);
+                openOffset: V(0f, 0f, -0.05f), takeOffset: V(0f, 0f, -0.05f)), 0.08f), 0.79f);
+            foodDef.baseTuned = position.HasValue;
+            return foodDef;
+        }
 
-        // Juice bottle (apple, vita and grandma's use the same rig): held in the right hand, the screw
-        // cap (juice_cap, under juice_root) comes off into the left hand. Default grips = the three
-        // juices' measured grips (all within ~1 mm of each other).
+        // Juice bottle (apple, vita and grandma's use the same rig): held in the right hand, the screw cap (juice_cap,
+        // under juice_root) comes off into the left hand. The fallback grips = the juices' measured ones.
         private static FoodDef JuiceBottle(string id,
             Vector3? position = null, Vector3? rotation = null, Vector3? capPos = null, Vector3? capRot = null)
-            => PullStart(HandPath(OpenWith(Zones(Drink(id, "juice_root", "juice_cap",
+        {
+            FoodDef foodDef = PathEnd(PullStart(OpenWith(Zones(Drink(id, "juice_root", "juice_cap",
                 position ?? V(-0.099f, -0.061f, 0.094f), rotation ?? V(358.6f, 199.2f, 301.3f),
                 capPos ?? V(-0.131f, -0.044f, 0.031f), capRot ?? V(281.5f, 280.8f, 15.8f),
                 holdInOffHand: false), openOffset: V(0f, 0f, -0.05f), takeOffset: V(0f, 0f, -0.05f)), OpenGestureKind.Tilt), // screw cap: tilt the hand open
-                JuiceOpenPath), 0.09f);
+                0.09f), 0.69f);
+            foodDef.baseTuned = position.HasValue;
+            foodDef.capTuned = capPos.HasValue;
+            return foodDef;
+        }
 
         // Screw-cap bottle: vanilla holds it in the left hand and unscrews the cap with the right, so
-        // holdInOffHand defaults to true here. Each bottle shape passes its own measured grips. hingedCap = a
-        // flip-top group (e.g. moonshine's "hinge") that stays attached to the bottle instead of detaching
-        // (overrides `cap`).
+        // holdInOffHand defaults to true here. hingedCap = a flip-top group (e.g. moonshine's "hinge") that stays
+        // attached to the bottle instead of detaching (overrides `cap`).
         private static FoodDef Bottle(string id, bool cap = true, string hingedCap = null,
             Vector3? position = null, Vector3? rotation = null, Vector3? capPos = null, Vector3? capRot = null,
             bool holdInOffHand = true, float drinkSeconds = 0f)
         {
             FoodDef foodDef = Zones(Drink(id, "mod_item", hingedCap ?? (cap ? "cap" : null),
-                position, rotation, capPos, capRot, holdInOffHand, drinkSeconds), 
+                position, rotation, capPos, capRot, holdInOffHand, drinkSeconds),
                 openOffset: V(0f, 0f, 0.05f), takeOffset: V(0f, 0f, 0.05f));
             if (hingedCap != null) foodDef.capHinged = true;
             // Any cap (screw or hinged flip-top) opens by tilting the hand; a bottle without a cap (the ration
@@ -391,6 +381,7 @@ namespace TarkovVR.Source.Player.Interactions
                 openSoundTimes = openSounds == null ? new[] { 0.24f, 0.39f, 0.85f } : null,
                 scoopSound = scoopSound,
                 eatSound = eatSound,
+                baseTuned = canPos.HasValue, spoonTuned = spoonPos.HasValue,
                 basePos = canPos ?? (bigCan ? V(-0.126f, -0.058f, 0.021f) : V(-0.1135f, -0.0298f, -0.0034f)),
                 baseRot = canRot ?? (bigCan ? V(357.8f, 326.6f, 73.4f) : V(80.72f, 248.34f, 303.57f)),
                 spoonPos = spoonPos ?? V(-0.1247f, -0.0537f, -0.0113f),
@@ -430,6 +421,7 @@ namespace TarkovVR.Source.Player.Interactions
                 openSounds = null,
                 scoopSound = null,
                 eatSound = eatSound,
+                baseTuned = barPos.HasValue,
                 basePos = barPos ?? V(-0.123f, -0.039f, -0.051f),
                 baseRot = barRot ?? V(5.4f, 204.5f, 317.8f),
                 openReadyTime = 0.9f,
@@ -473,6 +465,7 @@ namespace TarkovVR.Source.Player.Interactions
                 openSoundTimes = openSounds == null ? new[] { 0.30f, 0.547f } : null,
                 scoopSound = scoopSound,
                 eatSound = eatSound,
+                baseTuned = canPos.HasValue, foodTuned = foodPos.HasValue,
                 basePos = canPos ?? V(-0.106f, -0.013f, 0f),
                 baseRot = canRot ?? V(80.2f, 248.9f, 303.5f),
                 foodPos = foodPos ?? V(-0.1247f, -0.0537f, -0.0113f),
@@ -510,6 +503,7 @@ namespace TarkovVR.Source.Player.Interactions
                 openSoundTimes = openSounds == null ? new[] { 0.259f } : null,
                 scoopSound = null,
                 eatSound = eatSound,
+                baseTuned = barPos.HasValue, foodTuned = coverPos.HasValue,
                 basePos = barPos ?? V(-0.121f, -0.037f, -0.054f),
                 baseRot = barRot ?? V(57.7f, 110.3f, 258.6f),
                 foodPos = coverPos ?? V(-0.137f, -0.078f, 0.04f),
@@ -545,14 +539,14 @@ namespace TarkovVR.Source.Player.Interactions
             openSounds = new[] { "Take3" }, // the rip sound (STATE_OPEN @ 0.784)
             openSoundTimes = new[] { 0.784f },
             eatSound = "Eat",
+            baseTuned = true, // tuned in the headset (the clip holds the bag 16 deg off this while it eats)
             basePos = V(-0.115f, -0.069f, -0.03f),
             baseRot = V(338.7f, 345.6f, 257.5f),
             openReadyTime = 0.92f,
             putAwayStartTime = 0.3f,
             deterministicGesture = false,
             openState = STATE_OPEN_HASH,    // the graph has no STATE_USE, so scrub its STATE_OPEN
-            openHandPath = NoodlesOpenPath, // the left palm's rip arc (replayed during the pull)
-            pullStartTime = 0.784f,         // tuned live; update it if DumpFoodDef prints a different value
+            pullStartTime = 0.784f,         // tuned live
             openPlayState = 2073176132,     // the rip visual is in this state, played for real on open
             openPlayMaxTime = 0.34f,
             eatByTime = true,
@@ -587,6 +581,7 @@ namespace TarkovVR.Source.Player.Interactions
                 openSounds = openSounds ?? new[] { "Open" },
                 scoopSound = null,
                 eatSound = eatSound,
+                baseTuned = drinkPos.HasValue, capTuned = capPos.HasValue,
                 basePos = drinkPos ?? V(-0.106f, -0.055f, 0.039f),
                 baseRot = drinkRot ?? V(0.1f, 193.2f, 294.8f),
                 capPos = capPos ?? V(-0.137f, -0.078f, 0.04f),
@@ -618,6 +613,7 @@ namespace TarkovVR.Source.Player.Interactions
                 scoopSound = scoopSound,
                 eatSound = eatSound,
                 // measured bag grip (palm -> bone_upakovka, right palm)
+                baseTuned = bagPos.HasValue, foodTuned = crackerPos.HasValue,
                 basePos = bagPos ?? V(-0.148f, -0.040f, -0.026f),
                 baseRot = bagRot ?? V(355.4f, 204.9f, 251.6f),
                 // cracker clump grip, measured in the hand (palm -> ...hold_000, left palm)
@@ -652,6 +648,7 @@ namespace TarkovVR.Source.Player.Interactions
                 scoopSound = scoopSound,
                 eatSound = eatSound,
                 // measured pack grip (right palm)
+                baseTuned = packPos.HasValue, foodTuned = foodPos.HasValue,
                 basePos = packPos ?? V(-0.124f, -0.052f, -0.054f),
                 baseRot = packRot ?? V(28.2f, 112.6f, 254.7f),
                 // piece grip, measured in the hand (left palm)
@@ -697,6 +694,7 @@ namespace TarkovVR.Source.Player.Interactions
                 scoopSound = scoopSound,
                 eatSound = eatSound,
                 // bag grip = EatingRecon's right-palm average for the bone root (set per food via bagPos/bagRot)
+                baseTuned = bagPos.HasValue,
                 basePos = bagPos ?? V(-0.179f, -0.098f, -0.032f),
                 baseRot = bagRot ?? V(49.8f, 92.7f, 265.2f),
                 // The cracker ends up in the left hand, but vanilla holds it in the right (a mirrored
@@ -722,22 +720,19 @@ namespace TarkovVR.Source.Player.Interactions
         // soda cans, hotrod or aquamari: nothing moves in the scrub range there, so freezing at the grab is right.
         private static FoodDef OpenGrip(FoodDef foodDef, string bone) { foodDef.openGripName = bone; return foodDef; }
 
-        // Baked open-hand path (see FoodDef.openHandPath): paste EatingRecon's [HANDPATH]
-        // output. Chains like Zones/OpenGrip, and wins over OpenGrip when both are set.
-        private static FoodDef HandPath(FoodDef foodDef, params float[] packed) { foodDef.openHandPath = packed != null && packed.Length >= 8 ? packed : null; return foodDef; }
+        // Where the open path stops (see FoodDef.pathEnd). Chains: PathEnd(PullStart(...), 0.74f).
+        private static FoodDef PathEnd(FoodDef foodDef, float t) { foodDef.pathEnd = t; return foodDef; }
 
-        // Baked reach-hand path (see FoodDef.reachHandPath, ReachBag only): paste
-        // EatingRecon's ReachPath(...) output. Chains like HandPath; null or too short = a straight line.
-        private static FoodDef ReachPath(FoodDef foodDef, params float[] packed) { foodDef.reachHandPath = packed != null && packed.Length >= 8 ? packed : null; return foodDef; }
+        // Another food's clip data for a food without its own (see FoodDef.dataFrom).
+        private static FoodDef DataFrom(FoodDef foodDef, string templateId) { foodDef.dataFrom = templateId; return foodDef; }
 
         // Per-food pull start time (see FoodDef.pullStartTime). Chains like the others:
-        // PullStart(HandPath(...), 0.21f). Tune it live with the pullStartTime static;
-        // DumpFoodDef prints the tuned value.
+        // PullStart(OpenGrip(...), 0.21f). Tune it live with the pullStartTime static.
         private static FoodDef PullStart(FoodDef foodDef, float t) { foodDef.pullStartTime = t; return foodDef; }
 
         // Per-food pull end time (see FoodDef.pullEndTime): where the hand unlocks from the pull. The rest of
         // the open clip (e.g. the tushonka spoon grab) plays on its own from there to openReadyTime.
-        // Chains: PullEnd(PullStart(...), 0.6f). Tune it live with the pullEndTime static; DumpFoodDef prints it.
+        // Chains: PullEnd(PullStart(...), 0.6f). Tune it live with the pullEndTime static.
         private static FoodDef PullEnd(FoodDef foodDef, float t) { foodDef.pullEndTime = t; return foodDef; }
 
         // Per-food physical open gesture (see OpenGestureKind). Chains like the others:
@@ -753,24 +748,18 @@ namespace TarkovVR.Source.Player.Interactions
         private static FoodDef Timed(FoodDef foodDef, int loop = 0) { foodDef.eatByTime = true; if (loop != 0) foodDef.eatLoopState = loop; return foodDef; }
 
         // Per-food open-state override (see FoodDef.openState). Chains like the others:
-        // OpenState(Wrapper(...), 492683391). DumpFoodDef prints it when set, because losing it
-        // when pasting over a line silently breaks the open scrub.
+        // OpenState(Wrapper(...), 492683391).
         private static FoodDef OpenState(FoodDef foodDef, int hash) { foodDef.openState = hash; return foodDef; }
 
         // One-shot open animation (see FoodDef.openPlayState): plays `state` for real when the open completes
         // (up to `maxTime`), to show an open visual the scrub can't, such as noodles' rip.
-        // Chains: OpenPlay(Wrapper(...), 2073176132, 0.34f). DumpFoodDef prints it.
+        // Chains: OpenPlay(Wrapper(...), 2073176132, 0.34f).
         private static FoodDef OpenPlay(FoodDef foodDef, int state, float maxTime = 1f) { foodDef.openPlayState = state; foodDef.openPlayMaxTime = maxTime; return foodDef; }
 
         // Segmented bites for foods other than Snack (see FoodDef.segmentedBites): the held item hides one
         // renderer per audible bite while held at the mouth, synced to the eaten fraction (segmentHideFromEnd
-        // picks the end). DumpFoodDef does not print it: keep it in the Defs line by hand.
+        // picks the end).
         private static FoodDef Segmented(FoodDef foodDef) { foodDef.segmentedBites = true; return foodDef; }
-
-        // Per-food authored open-sound times (see FoodDef.openSoundTimes; EatingRecon's [SOUND]
-        // lines give them). Chains: SoundTimes(Bag(...), 0.18f, 0.42f). DumpFoodDef does not
-        // print it: keep it in the Defs line by hand.
-        private static FoodDef SoundTimes(FoodDef foodDef, params float[] times) { foodDef.openSoundTimes = times != null && times.Length > 0 ? times : null; return foodDef; }
 
         // For EatingRecon: the held-item root bone name and the open-state hash of a known food
         // (the frame and time axis the [HANDPATH] capture must use). null / 0 = no def.
@@ -800,149 +789,6 @@ namespace TarkovVR.Source.Player.Interactions
             if (eatOffset.HasValue) foodDef.eatZoneOffset = eatOffset.Value;
             if (eatRadius.HasValue) foodDef.eatZoneRadius = eatRadius.Value;
             return foodDef;
-        }
-
-        // ===== Authoring helper ==================================================
-        // Call from UnityExplorer while eating, after tuning the holders live. Prints a factory
-        // line ready to paste into Defs (grips from the tuned holders, timings from the live knobs).
-        // For Wrapper foods, open the wrapper first.
-        [Tunable("Eating", TunableKind.Action, "While eating: print the tuned food line to paste into the food list.")]
-        public static void DumpFoodDef()
-        {
-            if (!active || def == null) { Plugin.MyLog.LogWarning("[ManualEat] DumpFoodDef: no food is being eaten."); return; }
-            Vector3 HolderPos(GameObject h, Vector3 fallback) => h != null ? h.transform.localPosition : fallback;
-            Vector3 HolderRot(GameObject h, Vector3 fallback) => h != null ? h.transform.localEulerAngles : fallback;
-
-            string core;
-            if (def.kind == FoodKind.Bag)
-            {
-                core = $"Bag(\"{def.templateId}\", \"{def.rootName}\", \"{def.foodPieceName}\", bites: {def.bites}, "
-                     + $"bagPos: {VStr(HolderPos(baseHolder, def.basePos))}, bagRot: {VStr(HolderRot(baseHolder, def.baseRot))}, "
-                     + $"crackerPos: {VStr(HolderPos(crackerHolder, def.foodPos))}, crackerRot: {VStr(HolderRot(crackerHolder, def.foodRot))}, "
-                     + $"openReadyTime: {FStr(openReadyTime)}, putAwayStartTime: {FStr(putAwayStartTime)})";
-            }
-            else if (def.kind == FoodKind.Pack)
-            {
-                core = $"Pack(\"{def.templateId}\", \"{def.rootName}\", \"{def.wrapperName}\", \"{def.foodPieceName}\", bites: {def.bites}, "
-                     + $"packPos: {VStr(HolderPos(baseHolder, def.basePos))}, packRot: {VStr(HolderRot(baseHolder, def.baseRot))}, "
-                     + $"foodPos: {VStr(HolderPos(foodHolder, def.foodPos))}, foodRot: {VStr(HolderRot(foodHolder, def.foodRot))}, "
-                     + $"openReadyTime: {FStr(openReadyTime)}, putAwayStartTime: {FStr(putAwayStartTime)})";
-            }
-            else if (def.kind == FoodKind.Drink)
-            {
-                // Raw factory line: move the tuned grips into the matching shape preset
-                // (SodaCan/TetraPak/Bottle) if they should become that shape's defaults.
-                core = $"Drink(\"{def.templateId}\", \"{def.rootName}\", {(def.HasCap ? $"\"{def.capName}\"" : "null")}, "
-                     + $"drinkPos: {VStr(HolderPos(baseHolder, def.basePos))}, drinkRot: {VStr(HolderRot(baseHolder, def.baseRot))}, "
-                     + (def.HasCap ? $"capPos: {VStr(HolderPos(capHolder, def.capPos))}, capRot: {VStr(HolderRot(capHolder, def.capRot))}, " : "")
-                     + (def.holdInOffHand ? "holdInOffHand: true, " : "")
-                     + $"openReadyTime: {FStr(openReadyTime)}, putAwayStartTime: {FStr(putAwayStartTime)})";
-            }
-            else if (def.kind == FoodKind.ReachBag)
-            {
-                // Reach times come from the live statics, so live tuning is printed.
-                core = $"ReachBag(\"{def.templateId}\", \"{def.rootName}\", \"{def.foodPieceName}\", bites: {def.bites}, "
-                     + $"bagPos: {VStr(HolderPos(baseHolder, def.basePos))}, bagRot: {VStr(HolderRot(baseHolder, def.baseRot))}, "
-                     + $"foodPos: {VStr(HolderPos(foodHolder, def.foodPos))}, foodRot: {VStr(HolderRot(foodHolder, def.foodRot))}, "
-                     + $"openReadyTime: {FStr(openReadyTime)}, putAwayStartTime: {FStr(putAwayStartTime)}, "
-                     + $"reachStartTime: {FStr(reachStartTime)}, reachDeepTime: {FStr(reachDeepTime)})";
-            }
-            else if (def.kind == FoodKind.Handheld)
-            {
-                core = $"Wrapper(\"{def.templateId}\", \"{def.rootName}\", \"{def.wrapperName}\", \"{def.coverName}\", bites: {def.bites}, "
-                     + $"barPos: {VStr(HolderPos(baseHolder, def.basePos))}, barRot: {VStr(HolderRot(baseHolder, def.baseRot))}, "
-                     + $"coverPos: {VStr(HolderPos(foodHolder, def.foodPos))}, coverRot: {VStr(HolderRot(foodHolder, def.foodRot))}, "
-                     + $"openReadyTime: {FStr(openReadyTime)}, putAwayStartTime: {FStr(putAwayStartTime)})";
-            }
-            else if (def.HasSpoon)
-            {
-                core = $"CanSpoon(\"{def.templateId}\", \"{def.rootName}\", \"{def.spoonName}\", \"{def.foodPieceName}\", bites: {def.bites}, "
-                     + $"canPos: {VStr(HolderPos(baseHolder, def.basePos))}, canRot: {VStr(HolderRot(baseHolder, def.baseRot))}, "
-                     + $"spoonPos: {VStr(HolderPos(spoonHolder, def.spoonPos))}, spoonRot: {VStr(HolderRot(spoonHolder, def.spoonRot))}, "
-                     + $"foodPos: {VStr(HolderPos(foodHolder, def.foodPos))}, foodRot: {VStr(HolderRot(foodHolder, def.foodRot))}, "
-                     + $"openReadyTime: {FStr(openReadyTime)}, putAwayStartTime: {FStr(putAwayStartTime)})";
-            }
-            else
-            {
-                // canPos/canRot are the factory's argument names. food2 and glue are printed when present.
-                string food2 = foodT2 == null ? "" :
-                      $"food2: \"{def.foodPiece2Name}\", food2Pos: {VStr(HolderPos(foodHolder2, def.food2Pos))}, food2Rot: {VStr(HolderRot(foodHolder2, def.food2Rot))}, "
-                    + (string.IsNullOrEmpty(def.wrapperName) ? "" : $"glue: \"{def.wrapperName}\", ");
-                core = $"CanHand(\"{def.templateId}\", \"{def.rootName}\", \"{def.foodPieceName}\", bites: {def.bites}, "
-                     + $"canPos: {VStr(HolderPos(baseHolder, def.basePos))}, canRot: {VStr(HolderRot(baseHolder, def.baseRot))}, "
-                     + $"foodPos: {VStr(HolderPos(foodHolder, def.foodPos))}, foodRot: {VStr(HolderRot(foodHolder, def.foodRot))}, "
-                     + food2
-                     + $"openReadyTime: {FStr(openReadyTime)}, putAwayStartTime: {FStr(putAwayStartTime)}, "
-                     + $"takePoseTime: {FStr(takePoseTime)}, bitePoseTime: {FStr(bitePoseTime)})";
-            }
-            Plugin.MyLog.LogInfo("[ManualEat] === paste into Defs (tuned) ===\n            " + WrapPullEnd(WrapPullStart(WrapOpenWith(WrapReachPath(WrapHandPath(WrapOpenGrip(WrapOpenPlay(WrapOpenState(WrapZones(core))))))))) + ",");
-        }
-
-        // Wrap in OpenState(...) if the food overrides the archetype's open state. Losing it
-        // when pasting over a line silently breaks the open scrub (it would Play a state
-        // that doesn't exist in that food's graph).
-        private static string WrapOpenState(string core)
-            => def.openState == 0 ? core : $"OpenState({core}, {def.openState})";
-
-        // Wrap in OpenPlay(...) if the food plays a one-shot open animation (the rip).
-        // Reads the live statics, so a tuned openPlayMaxTime is printed.
-        private static string WrapOpenPlay(string core)
-            => openPlayState == 0 ? core : $"OpenPlay({core}, {openPlayState}, {FStr(openPlayMaxTime)})";
-
-        // Wrap in OpenWith(...) if the food's open gesture isn't the default Pull. This may be
-        // redundant when a preset already sets it; that is harmless, drop it when pasting.
-        private static string WrapOpenWith(string core)
-            => def.openGesture == OpenGestureKind.Pull ? core : $"OpenWith({core}, OpenGestureKind.{def.openGesture})";
-
-        // Wrap in PullStart(...) / PullEnd(...) if set (not -1). Reads the live statics
-        // (seeded from the FoodDef), so live tuning is printed.
-        private static string WrapPullStart(string core)
-            => pullStartTime < 0f ? core : $"PullStart({core}, {FStr(pullStartTime)})";
-
-        private static string WrapPullEnd(string core)
-            => pullEndTime < 0f ? core : $"PullEnd({core}, {FStr(pullEndTime)})";
-
-        // Wrap in OpenGrip(...) if the food has a bone for the hand to follow during the pull-open.
-        private static string WrapOpenGrip(string core)
-            => string.IsNullOrEmpty(def.openGripName) ? core : $"OpenGrip({core}, \"{def.openGripName}\")";
-
-        // Wrap in HandPath(...) if the food has a baked open-hand path (one key per line).
-        private static string WrapHandPath(string core) => WrapPath(core, "HandPath", def.openHandPath);
-
-        // Wrap in ReachPath(...) if the food has a baked reach-hand path (ReachBag).
-        private static string WrapReachPath(string core) => WrapPath(core, "ReachPath", def.reachHandPath);
-
-        private static string WrapPath(string core, string wrapper, float[] p)
-        {
-            if (p == null) return core;
-            var builder = new StringBuilder($"{wrapper}({core}");
-            for (int i = 0; i + 8 <= p.Length; i += 8)
-                builder.Append($",\n                {p[i]:0.###}f, {p[i + 1]:0.###}f, {p[i + 2]:0.###}f, {p[i + 3]:0.###}f, {p[i + 4]:0.####}f, {p[i + 5]:0.####}f, {p[i + 6]:0.####}f, {p[i + 7]:0.####}f");
-            builder.Append(")");
-            return builder.ToString();
-        }
-
-        private static string VStr(Vector3 v) => $"V({v.x:0.###}f, {v.y:0.###}f, {v.z:0.###}f)";
-        private static string FStr(float f) => $"{f:0.###}f";
-
-        // Wrap in Zones(...) if a zone differs from the default. Reads the live statics (seeded from
-        // the FoodDef), so live zone tuning ends up in the printed line.
-        private static string WrapZones(string core)
-        {
-            string z = ZoneArgs();
-            return z.Length == 0 ? core : $"Zones({core}{z})";
-        }
-
-        private static string ZoneArgs()
-        {
-            var builder = new StringBuilder();
-            if (openZoneOffset != Vector3.zero) builder.Append($", openOffset: {VStr(openZoneOffset)}");
-            if (openDistance != DefaultOpenZoneRadius) builder.Append($", openRadius: {FStr(openDistance)}");
-            if (takeZoneOffset != Vector3.zero) builder.Append($", takeOffset: {VStr(takeZoneOffset)}");
-            if (scoopDistance != DefaultTakeZoneRadius) builder.Append($", takeRadius: {FStr(scoopDistance)}");
-            if (eatZoneOffset != Vector3.zero) builder.Append($", eatOffset: {VStr(eatZoneOffset)}");
-            if (eatDistance != DefaultEatZoneRadius) builder.Append($", eatRadius: {FStr(eatDistance)}");
-            return builder.ToString();
         }
 
         private static FoodDef FindDef(string templateId)

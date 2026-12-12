@@ -20,8 +20,8 @@ namespace TarkovVR.Source.Player.Interactions
     // Partial-class files:
     //   EatingInteractionController.cs           - lifecycle: spawn, gates, Tick, finish, teardown
     //   EatingInteractionController.State.cs     - tunables and per-eat runtime state
-    //   EatingInteractionController.Foods.cs     - FoodDef, factories/presets/chain wrappers, the Defs registry, DumpFoodDef
-    //   EatingInteractionController.HandPaths.cs - baked [HANDPATH]/ReachPath capture data
+    //   EatingInteractionController.Foods.cs     - FoodDef, factories/presets/chain wrappers, the Defs registry
+    //   EatingInteractionController.Data.cs      - the clip data (FoodData.json): grips, paths, sounds, finger poses
     //   EatingInteractionController.Props.cs     - prop find/reparent/holders, LateZeroProps, restore, prop actions
     //   EatingInteractionController.Gestures.cs  - EatStyle/BuildStyle + the open/take/eat/drink step machine
     //   EatingInteractionController.Latch.cs     - the hand-latch toolkit (pull latch, bone ride, path replay, reach rail)
@@ -49,6 +49,7 @@ namespace TarkovVR.Source.Player.Interactions
 
                 FoodDef foodDef = FindDef(instance.Item?.TemplateId);
                 if (foodDef == null) return; // no manual sequence -> vanilla
+                ApplyClipData(foodDef); // grips, paths and open sounds from the clip data (once per food)
 
                 active = true;
                 controller = instance;
