@@ -348,6 +348,12 @@ namespace TarkovVR.Source.Player.Interactions
             VRInput.Haptic.Execute(0f, 0.06f, 1f, 0.4f, HandSource(dominant));
         }
 
+        // A light, short tick (a detent passing under the fingers)
+        private static void TickHand(bool dominant, float amplitude)
+        {
+            VRInput.Haptic.Execute(0f, 0.02f, 150f, amplitude, HandSource(dominant));
+        }
+
         // Whether this controller's sound bank has an element for the event name. SoundEventHandler matches
         // AdditionalSounds by EventName == name or "Snd" + name, and a name with no element silently does
         // nothing. The gulp fallback needs this so it doesn't take the throttle for a sound that can't play.

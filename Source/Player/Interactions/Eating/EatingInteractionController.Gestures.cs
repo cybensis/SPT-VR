@@ -241,8 +241,9 @@ namespace TarkovVR.Source.Player.Interactions
         //   1. Squeeze: the trigger axis scrubs the first triggerOpenPortion. The Trigger kind scrubs the whole open,
         //      which completes on a full press followed by a full release.
         //   2. Physical: once the trigger is fully pressed, def.openGesture drives the rest (Pull = palm travel from the
-        //      full-press point, Tilt = how far the hand tips off its full-press orientation). It is measured relative to
-        //      the holding hand so walking or turning doesn't scrub, and backing off rolls it back.
+        //      full-press point along the open path's direction (PullAxis), or in any direction when the path has none;
+        //      Tilt = how far the hand tips off its full-press orientation). It is measured relative to the holding hand so
+        //      walking or turning doesn't scrub, and backing off rolls it back.
         // Releasing the trigger unlatches the hand and keeps the progress. The clip still animates the latched hand's
         // fingers (the pin only owns the wrist). Completion goes through CompleteOpenPull (settle or Ready).
         private static void StepOpenPull(EatStyle s)
@@ -330,18 +331,80 @@ namespace TarkovVR.Source.Player.Interactions
                     pullPalmLocal = PalmOffsetLocal(s.openHand);
                     pullGrabLocal = anchor.InverseTransformPoint(acting.TransformPoint(pullPalmLocal));
                     pullGrabRel = Quaternion.Inverse(anchor.rotation) * acting.rotation;
+                    pullAlongAxis = kind == OpenGestureKind.Pull && pullAlongPath && PullAxis(pullProgress, out pullAxisLocal, out pullAxisTravel);
+                    pullTickTenth = Mathf.FloorToInt(pullProgress * 10f);
                     PulseHand(dominant); // haptic click: the physical stage is engaged
+                    LogStep(pullAlongAxis
+                        ? $"[ManualEat] Pull along the path: {pullAxisTravel * 100f:F0} cm for the rest of the open."
+                        : "[ManualEat] Pull in any direction.");
                 }
                 return;
             }
 
             // Physical stage: the pull travel or tilt since the full press sets the progress.
-            float measure = MeasureOpenGesture(kind, acting, anchor);
-            float scale = kind == OpenGestureKind.Tilt ? openTiltDegrees : openPullDistance;
-            pullProgress = Mathf.Clamp01(pullGrabProgress + Mathf.Max(0f, measure) / Mathf.Max(0.01f, scale));
+            if (pullAlongAxis)
+            {
+                Vector3 moved = anchor.InverseTransformPoint(acting.TransformPoint(pullPalmLocal)) - pullGrabLocal;
+                pullProgress = Mathf.Lerp(pullGrabProgress, 1f, Mathf.Clamp01(Vector3.Dot(moved, pullAxisLocal) / pullAxisTravel));
+            }
+            else
+            {
+                float measure = MeasureOpenGesture(kind, acting, anchor);
+                float scale = kind == OpenGestureKind.Tilt ? openTiltDegrees : openPullDistance;
+                pullProgress = Mathf.Clamp01(pullGrabProgress + Mathf.Max(0f, measure) / Mathf.Max(0.01f, scale));
+            }
             ScrubOpen(s);
             FirePullMilestoneSounds();
+            TickPull(dominant);
             if (pullProgress >= 1f) CompleteOpenPull(s);
+        }
+
+        // The pull direction for the rest of the open, from `fromProgress`: the line from where the open path has the hand then
+        // to where it ends, in the holding hand's frame (the rigid chain item -> holding wrist, valid at any time once the item
+        // sits on its holder). False when the path has no clear direction (too short, or wandering back and forth).
+        private static bool PullAxis(float fromProgress, out Vector3 axis, out float travel)
+        {
+            axis = Vector3.zero;
+            travel = 0f;
+            Transform holdingWrist = (latchedHandIsDominant ? VRGlobals.ikManager?.leftArmIk : VRGlobals.ikManager?.rightArmIk)?.solver?.bone3?.transform;
+            if (def?.openHandPath == null || baseT == null || holdingWrist == null || fromProgress >= 0.99f)
+                return false;
+            const int samples = 24;
+            float savedProgress = pullProgress;
+            var points = new Vector3[samples + 1];
+            for (int index = 0; index <= samples; index++)
+            {
+                pullProgress = Mathf.Lerp(fromProgress, 1f, index / (float)samples);
+                SampleHandPath(def.openHandPath, CurrentScrubTime(), out Vector3 inItem, out _);
+                points[index] = holdingWrist.InverseTransformPoint(baseT.TransformPoint(inItem));
+            }
+            pullProgress = savedProgress;
+            Vector3 chord = points[samples] - points[0];
+            if (chord.magnitude < pullAxisMinChord)
+                return false;
+            Vector3 direction = chord.normalized;
+            float forward = 0f, back = 0f;
+            for (int index = 1; index <= samples; index++)
+            {
+                float along = Vector3.Dot(points[index] - points[index - 1], direction);
+                if (along > 0f) forward += along; else back -= along;
+            }
+            if (forward / Mathf.Max(forward + back, 1e-5f) < pullAxisMinForward)
+                return false;
+            axis = direction;
+            travel = Mathf.Clamp(chord.magnitude, pullAxisMinTravel, Mathf.Max(pullAxisMinTravel, pullAxisMaxTravel));
+            return true;
+        }
+
+        // A light tick each tenth of the open the pull passes, either way
+        private static void TickPull(bool dominant)
+        {
+            int tenth = Mathf.FloorToInt(pullProgress * 10f);
+            if (tenth == pullTickTenth)
+                return;
+            pullTickTenth = tenth;
+            if (pullTickAmplitude > 0f && tenth < 10)
+                TickHand(dominant, pullTickAmplitude);
         }
 
         // How far the physical gesture has gone since the full press, relative to the anchor hand (Pull = metres of palm

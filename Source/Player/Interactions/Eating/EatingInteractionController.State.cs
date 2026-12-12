@@ -56,8 +56,22 @@ namespace TarkovVR.Source.Player.Interactions
         // Pull-to-open: holding the trigger at the open zone latches the opening hand onto the held item (LatchHandToItem), and
         // the hand's travel relative to the holding hand scrubs the open. Releasing unlatches and keeps the progress. Used by
         // every archetype; the drink recap stays a plain trigger press.
-        // Metres of hand travel (in the holding hand's frame) for a full open pull.
+        // Metres of hand travel (in the holding hand's frame) for a full open pull, any direction (a food whose open path
+        // has no clear pull direction, or none).
         public static float openPullDistance = 0.28f;
+        // A Pull-kind open along its path's direction, like a charging handle: the hand's travel along the line from where
+        // the clip's hand is at the full press to where it ends opens it 1:1 (the travel = that line's length, clamped
+        // to pullAxisMinTravel..pullAxisMaxTravel); back along it rolls the open back, sideways does nothing. Used when
+        // the path goes that way (at least pullAxisMinForward of its motion along the line, the line pullAxisMinChord
+        // long), else the any-direction pull above.
+        [Tunable("Eating", TunableKind.Switch, "Opening pulls follow the animation's own pull direction, one to one. Off: any direction.")]
+        public static bool pullAlongPath = true;
+        public static float pullAxisMinChord = 0.05f;   // m
+        public static float pullAxisMinForward = 0.8f;  // share of the path's along-line motion that goes forward
+        public static float pullAxisMinTravel = 0.10f;  // m
+        public static float pullAxisMaxTravel = 0.28f;  // m
+        // A light tick on the opening hand every tenth of the open (the weapons' detent feel); 0 = none
+        public static float pullTickAmplitude = 0.15f;
         // At the start of each open grab the trigger axis drives the open: pullLatchAxis..pullFullPressAxis covers the first
         // triggerOpenPortion, in both directions, never below where the grab started. The physical gesture (pull or tilt) takes
         // over only at full press. 0 = no squeeze portion (full press still required).
@@ -191,6 +205,10 @@ namespace TarkovVR.Source.Player.Interactions
         private static bool pullSqueezeDone;        // trigger fully pressed: the physical gesture is active
         private static bool pullAwaitRelease;       // Trigger-kind only: fully scrubbed, completes on full release
         private static Quaternion pullGrabRel = Quaternion.identity; // acting-in-anchor rotation at full press (the tilt reference)
+        private static bool pullAlongAxis;          // this grab's physical stage measures along pullAxisLocal (pullAlongPath)
+        private static Vector3 pullAxisLocal;       // the pull direction in the holding hand's frame
+        private static float pullAxisTravel;        // m along it for the rest of the open
+        private static int pullTickTenth;           // the last tenth of the open ticked
         private static float pullAnimStart = -1f;   // normalizedTime at progress 0 (-1 = uncaptured)
         private static int pullSoundsFired;         // openSounds milestones already played (only increases)
         private static bool handLatched;            // one hand is latched to the held item right now

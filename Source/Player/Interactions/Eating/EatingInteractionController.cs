@@ -550,6 +550,7 @@ namespace TarkovVR.Source.Player.Interactions
             pullingOpen = false;
             pullProgress = 0f; pullGrabProgress = 0f; pullGrabLocal = Vector3.zero; pullPalmLocal = Vector3.zero;
             pullSqueezeDone = false; pullAwaitRelease = false; pullGrabRel = Quaternion.identity;
+            pullAlongAxis = false; pullAxisLocal = Vector3.zero; pullAxisTravel = 0f; pullTickTenth = 0;
             pullAnimStart = -1f; pullSoundsFired = 0;
             handLatched = false; latchedHandIsDominant = false; latchReleasing = false;
             if (pullLatch != null) { UnityEngine.Object.Destroy(pullLatch); pullLatch = null; }
