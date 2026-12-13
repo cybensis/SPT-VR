@@ -122,6 +122,7 @@ namespace TarkovVR.Source.Player.Body
             Vector3 lookRight = Vector3.Cross(Vector3.up, lookForward);
             float along = Vector3.Dot(offset, lookForward);
             float across = Vector3.Dot(offset, lookRight);
+            WalkReach.bodyFollowAlong = along;
             float roomAlong = Mathf.Max(0.01f, (along >= 0f ? leanRoomForward : leanRoomBack) * roomScale);
             float roomAcross = Mathf.Max(0.01f, leanRoomSide * roomScale);
             // How far outside the room (1 = on its edge). The overshoot is the part of the offset past the edge, along the same line.

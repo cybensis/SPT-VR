@@ -248,6 +248,7 @@ namespace TarkovVR.Patches.Core.Player
             // The shoulder rotation comes from the animated Shoulders_Anim. While sprinting with the run animation disabled, it pumps
             // with the base-layer sprint gait (still running) and flares the elbows, so it is low-passed during that sprint only
             // (otherwise the smooth time is 0 = exact 1:1). The smoothed value always tracks, so entering the sprint doesn't pop.
+            Source.Player.Body.WalkReach.animatedShoulderAhead = Vector3.Dot(__instance.Shoulders[1].position - rightTarget, headForwardFlat);
             Quaternion leftAnimRot = __instance.Shoulders_Anim[0].rotation;
             Quaternion rightAnimRot = __instance.Shoulders_Anim[1].rotation;
             float rotSmoothTime = (isSprinting) ? sprintShoulderRotSmoothTime : 0f;
@@ -336,6 +337,7 @@ namespace TarkovVR.Patches.Core.Player
             DriveElbow(VRGlobals.ikManager.rightArmIk, elbowRestDirRight,
                        Source.Player.Body.DynamicElbowPositioner.rightTwistDeltaX, yaw, on,
                        ref lastElbowDirR, ref elbowDirInitR, ref origBendModR, ref bendModCapturedR);
+            Source.Player.Body.WalkReach.Sample(__instance);
         }
 
         private static void DriveElbow(LimbIK arm, Vector3 restDir, float twistDeltaX, float yaw, bool on,
