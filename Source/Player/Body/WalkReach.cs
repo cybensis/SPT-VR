@@ -22,7 +22,7 @@ namespace TarkovVR.Source.Player.Body
         private static string currentState;
         private static int samples;
         private static float nextLog;
-        private static float headAheadOfEyes, eyesAcross, followAhead, shoulderBehindHead, animatedAhead, rightHandAhead, leftHandAhead;
+        private static float headAheadOfEyes, eyesAcross, followAhead, shoulderBehindHead, leftShoulderBehindHead, animatedAhead, rightHandAhead, leftHandAhead;
         private static float rightShort, leftShort;
         private static float mostRightShort = float.MinValue, mostLeftShort = float.MinValue;
 
@@ -46,6 +46,8 @@ namespace TarkovVR.Source.Player.Body
             string state = stick.sqrMagnitude < BodyFollow.stickDeadZone * BodyFollow.stickDeadZone ? "standing"
                 : Mathf.Abs(stick.y) >= Mathf.Abs(stick.x) ? (stick.y > 0f ? "walking forward" : "walking back")
                 : (stick.x > 0f ? "walking right" : "walking left");
+            if (VRGlobals.firearmController?.IsAiming ?? false)
+                state += ", aiming";
             if ((state != currentState || Time.time >= nextLog) && samples > 0)
                 Flush();
             if (state != currentState)
@@ -60,6 +62,7 @@ namespace TarkovVR.Source.Player.Body
             eyesAcross += Vector3.Dot(headToEyes, across);
             followAhead += bodyFollowAlong;
             shoulderBehindHead += -Vector3.Dot(rightArm.solver.bone1.transform.position - head.position, look);
+            leftShoulderBehindHead += -Vector3.Dot(leftArm.solver.bone1.transform.position - head.position, look);
             animatedAhead += animatedShoulderAhead;
             rightHandAhead += Vector3.Dot(HandTarget(rightArm) - head.position, look);
             leftHandAhead += Vector3.Dot(HandTarget(leftArm) - head.position, look);
@@ -84,11 +87,11 @@ namespace TarkovVR.Source.Player.Body
         {
             float n = samples / 100f; // averages in cm
             Plugin.MyLog.LogInfo($"[WalkReach] {currentState} ({samples} frames): your head {headAheadOfEyes / n:+0.0;-0.0} cm ahead of the body's eyes "
-                + $"({eyesAcross / n:+0.0;-0.0} across; BodyFollow measured {followAhead / n:+0.0;-0.0} in Update) | right shoulder {shoulderBehindHead / n:0.0} cm behind your head "
-                + $"(the animated shoulder {animatedAhead / n:+0.0;-0.0} off its head spot) | hands ahead of your head R {rightHandAhead / n:0.0} L {leftHandAhead / n:0.0} cm "
+                + $"({eyesAcross / n:+0.0;-0.0} across; BodyFollow measured {followAhead / n:+0.0;-0.0} in Update) | shoulders behind your head R {shoulderBehindHead / n:0.0} L {leftShoulderBehindHead / n:0.0} cm "
+                + $"(the animated right shoulder {animatedAhead / n:+0.0;-0.0} off its head spot) | hands ahead of your head R {rightHandAhead / n:0.0} L {leftHandAhead / n:0.0} cm "
                 + $"| past reach R {rightShort / n:+0.0;-0.0} (most {mostRightShort * 100f:+0.0;-0.0}) L {leftShort / n:+0.0;-0.0} (most {mostLeftShort * 100f:+0.0;-0.0}) cm");
             samples = 0;
-            headAheadOfEyes = eyesAcross = followAhead = shoulderBehindHead = animatedAhead = rightHandAhead = leftHandAhead = 0f;
+            headAheadOfEyes = eyesAcross = followAhead = shoulderBehindHead = leftShoulderBehindHead = animatedAhead = rightHandAhead = leftHandAhead = 0f;
             rightShort = leftShort = 0f;
             mostRightShort = mostLeftShort = float.MinValue;
             nextLog = Time.time + 1f;

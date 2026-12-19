@@ -174,17 +174,13 @@ namespace TarkovVR.Patches.Core.Player
             // Base shoulder dimensions
             const float ShoulderWidth = 0.13f;
             const float ShoulderHeight = -0.18f;
-            const float ShoulderDepth = -0.10f;
             const float NeckLength = 0.15f;
 
             // State-based offsets
             bool isSprinting = __instance.Player.IsSprintEnabled;
-            bool isAiming = VRGlobals.firearmController?.IsAiming ?? false;
-
             bool sprintAnimEnabled = isSprinting && !VRSettings.GetDisableRunAnim();
             if (sprintAnimEnabled) return true;
 
-            float aimOffset = isAiming ? -0.02f : 0.02f;
             // isSprinting here always means the run anim is disabled (anim-enabled sprints returned above)
             float sprintOffset = isSprinting ? sprintShoulderForward : 0f;
 
@@ -233,10 +229,10 @@ namespace TarkovVR.Patches.Core.Player
 
             // Calculate shoulder offsets
             float leftLateral = -ShoulderWidth - sprintOffset;
-            float leftDepth = ShoulderDepth + sprintOffset;
+            float leftDepth = sprintOffset - shoulderBehindEyes;
 
             float rightLateral = ShoulderWidth + sprintOffset;
-            float rightDepth = ShoulderDepth + aimOffset + sprintOffset;
+            float rightDepth = sprintOffset - shoulderBehindEyes;
 
             Vector3 leftOffset = right * leftLateral + Vector3.up * ShoulderHeight + forward * leftDepth;
             Vector3 rightOffset = right * rightLateral + Vector3.up * ShoulderHeight + forward * rightDepth;
@@ -265,6 +261,7 @@ namespace TarkovVR.Patches.Core.Player
                 smoothedShoulderRotR = Quaternion.Slerp(smoothedShoulderRotR, rightAnimRot, rt);
             }
 
+            Vector3 leftOnBody = __instance.Shoulders[0].position, rightOnBody = __instance.Shoulders[1].position;
             TransformTools.LerpPositionAndRotation(
                 __instance.Shoulders[0],
                 leftTarget,
@@ -277,14 +274,26 @@ namespace TarkovVR.Patches.Core.Player
                 shoulderYawDelta * smoothedShoulderRotR,
                 0.65f);
 
-            // The 0.65 lerp leaves 35% of the shoulder on the body's crouch animation, which drops the shoulders ~3-5 cm further
-            // than the head and hands when crouching and tilts the elbow and forearm. So the shoulder height is pinned to the
-            // head-tracked target (Y only; X/Z keep the animation blend).
-            Vector3 ls = __instance.Shoulders[0].position; ls.y = leftTarget.y; __instance.Shoulders[0].position = ls;
-            Vector3 rs = __instance.Shoulders[1].position; rs.y = rightTarget.y; __instance.Shoulders[1].position = rs;
+            // The lerp is for the rotation only. The place comes from the head: the body sits ~13 cm nearer or further off the head
+            // after a height reset, a walk or a stop, and any share of it left in the shoulders pulls the hands off the gun.
+            __instance.Shoulders[0].position = WithBodyShare(leftTarget, leftOnBody);
+            __instance.Shoulders[1].position = WithBodyShare(rightTarget, rightOnBody);
 
             return false;
         }
+
+        // Height always from the head: the crouch animation drops the shoulders 3-5 cm further than the head and hands
+        private static Vector3 WithBodyShare(Vector3 target, Vector3 onBody)
+        {
+            onBody.y = target.y;
+            return Vector3.Lerp(target, onBody, shoulderBodyShare);
+        }
+
+        [Tunable("Body", TunableKind.Tune, "How far behind your eyes your shoulders sit. Lower = your arms reach further forward.", Unit = "m", Suggested = true)]
+        public static float shoulderBehindEyes = 0.07f;
+        [Tunable("Body", TunableKind.Tune, "How much your shoulders are pulled along by Tarkov's body (0 = only your head places them). Above 0 they shift "
+            + "whenever the body moves under you: walking, stopping, a height reset, aiming.")]
+        public static float shoulderBodyShare = 0f;
 
         // --- Shoulder yaw follows the head (JoyStickOnly-turning aim fix) ---------------------------
         // With JoyStickOnly turning the body faces the stick direction, not the head, so aiming with the head turned leaves the
