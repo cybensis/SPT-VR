@@ -452,22 +452,23 @@ for family,slideHold in sorted(R['slides'].items()):
         if bone(candidate[0],'/'+slideHold['bone']) and bone(candidate[0],'/Base HumanLPalm') and bone(candidate[0],'/Base HumanRPalm'):
             tree=candidate; break
     if tree is None: continue
-    clip=None
+    # Every clip of that name: the PM's folder also holds its old rig's version, which moves weapon_slide, not the slide in hands
+    candidateClips=[]
     for o in UnityPy.load(ROOT+folder+'/client_assets.bundle').objects:
         if o.type.name!='AnimationClip': continue
         try: candidateClip=o.read()
         except Exception: continue
-        if candidateClip.m_Name==clipName:
-            clip=candidateClip; break
-    if clip is None: continue
-    P=tree[0]; slide=bone(P,'/'+slideHold['bone']); wp=bone(P,'Weapon_root_anim/weapon'); g=setup(tree,clip)
-    stop=float(clip.m_MuscleClip.m_StopTime); rows=[]
-    for i in range(int(stop*30)+1):
-        t=i/30; c={}
-        sp,_,_=g['worldAt'](slide,t,c); wpp,wr,_=g['worldAt'](wp,t,c)
-        rows.append((t,g['rotate'](conj(wr),sp-wpp)))
-    rest=rows[0][1]; backs=[(t,float(p[1]-rest[1])) for t,p in rows]; top=max(b for _,b in backs)
-    if top<0.005: continue
+        if candidateClip.m_Name==clipName: candidateClips.append(candidateClip)
+    P=tree[0]; slide=bone(P,'/'+slideHold['bone']); wp=bone(P,'Weapon_root_anim/weapon')
+    for clip in candidateClips:
+        g=setup(tree,clip); stop=float(clip.m_MuscleClip.m_StopTime); rows=[]
+        for i in range(int(stop*30)+1):
+            t=i/30; c={}
+            sp,_,_=g['worldAt'](slide,t,c); wpp,wr,_=g['worldAt'](wp,t,c)
+            rows.append((t,g['rotate'](conj(wr),sp-wpp)))
+        rest=rows[0][1]; backs=[(t,float(p[1]-rest[1])) for t,p in rows]; top=max(b for _,b in backs)
+        if top>=0.005: break
+    else: continue
     plateau=[t for t,b in backs if b>=top-0.002]; t=plateau[len(plateau)//2]
     def palmInGun(side,time):
         c={}; pp,_,_=g['worldAt'](bone(P,f'/Base Human{side}Palm'),time,c); wpp,wr,_=g['worldAt'](wp,time,c); return g['rotate'](conj(wr),pp-wpp)

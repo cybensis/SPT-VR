@@ -270,29 +270,34 @@ SLIDE_BONES=('weapon_slide','mod_reciever','slide')
 # and top of its slide, since the slide bone sits somewhere else on each.
 SLIDE_OTHER_GRIPS=(('below','aps','aps_misfire_1'),)
 SLIDE_CLIP_RANKS=[r'reload_charge(_\d+)?$',r'(reload_)?charge_(to_)?end(_\d+)?$|reload_end_charge$',r'rechamber(_\d+)?$',r'misfire(_\d+)?$',r'discharge$',r'jam_(slide|soft|hard)']
-def slideHold(tree,clips,prefix,names):
+# inHands: the bone names of the model the game puts in hands (inHandsBones), versions: every clip of a name (clipVersions). The
+# PM's container also carries its old one-piece rig, whose weapon_slide (no mesh) its in-hands model doesn't have, and its folder
+# that rig's clips under the current ones' names: its slide is the fitted part in mod_reciever.
+def slideHold(tree,clips,prefix,names,inHands=None,versions=None):
     P=tree[0]; best=None
     for n in sorted(names):
         suffix=n[len(prefix)+1:]
         rank=next((r for r,pattern in enumerate(SLIDE_CLIP_RANKS) if re.match(pattern,suffix)),None)
         if rank is None or re.search('idle|shell|inspect|check',suffix): continue
-        g=setup(tree,clips[n])
-        for boneName in SLIDE_BONES:
-            path=bone(P,'/'+boneName)
-            if path is None: continue
-            # The part the clip moves: a slot bone can ride a rig bone that's the animated one (the Five-seveN's mod_reciever under
-            # weapon_reciever). The runtime moves the slide bone and measures the pull on its parent, which the locked-back pose
-            # moves too: the pose follows the pull, the pull follows the pose (headset: "the slide is flickering", as the MP5's handle)
-            slotPath=path
-            path=movedPart(g,tree[1],path)
-            h=ridingHold(g,path,'L')
-            if h is None: continue
-            if best is None or (rank,h['drift'])<best[0]:
-                h['bone']=path.split('/')[-1]; h['clip']=n; best=((rank,h['drift']),h)
-                # Where the slot bone sits on the part that moves: a fitted slide's mesh is in the slot's frame (gen_export's slideBack)
-                if path!=slotPath and tree[1].get(slotPath)==path:
-                    h['slotOffset']=[float(x) for x in tree[0][slotPath][0]]; h['slotRotation']=[float(x) for x in tree[0][slotPath][1]]
-            break
+        for clip in (versions or {}).get(n) or [clips[n]]:
+            g=setup(tree,clip)
+            for boneName in SLIDE_BONES:
+                if inHands and boneName not in inHands: continue
+                path=bone(P,'/'+boneName)
+                if path is None: continue
+                # The part the clip moves: a slot bone can ride a rig bone that's the animated one (the Five-seveN's mod_reciever under
+                # weapon_reciever). The runtime moves the slide bone and measures the pull on its parent, which the locked-back pose
+                # moves too: the pose follows the pull, the pull follows the pose (headset: "the slide is flickering", as the MP5's handle)
+                slotPath=path
+                path=movedPart(g,tree[1],path)
+                h=ridingHold(g,path,'L')
+                if h is None: continue
+                if best is None or (rank,h['drift'])<best[0]:
+                    h['bone']=path.split('/')[-1]; h['clip']=n; best=((rank,h['drift']),h)
+                    # Where the slot bone sits on the part that moves: a fitted slide's mesh is in the slot's frame (gen_export's slideBack)
+                    if path!=slotPath and tree[1].get(slotPath)==path:
+                        h['slotOffset']=[float(x) for x in tree[0][slotPath][0]]; h['slotRotation']=[float(x) for x in tree[0][slotPath][1]]
+                break
     return best[1] if best else None
 
 def localTravel(g,path):
@@ -338,15 +343,40 @@ def folderClips(folder):
     d=ROOT+folder+'/'
     bundles=['client_assets.bundle'] if os.path.isfile(d+'client_assets.bundle') else []
     if CONTAINER_CLIPS: bundles+=sorted(c for c in os.listdir(d) if c.endswith('_container.bundle') and c.startswith('weapon_'))
-    clips={}
+    clips={}; clipVersions.clear()
     for b in bundles:
         for o in UnityPy.load(d+b).objects:
             if o.type.name=="AnimationClip":
                 try:
-                    c=o.read(); clips.setdefault(c.m_Name,c)
+                    c=o.read(); clips.setdefault(c.m_Name,c); clipVersions.setdefault(c.m_Name,[]).append(c)
                 except Exception: pass
     renameMagClips(folder,clips)
     return clips
+# Every clip of each name in the folder folderClips read last (it keeps the first): a folder can hold an older rig's clips under the
+# current ones' names (the PM's pm_discharge: one moves weapon_slide, the other mod_reciever)
+clipVersions={}
+
+# The bone names of the model the game puts in hands (each container's WeaponPrefab._weaponObject); empty when none is found
+def inHandsBones(folder):
+    d=ROOT+folder+'/'; names=set()
+    for c in sorted(os.listdir(d)):
+        if not (c.endswith('_container.bundle') and c.startswith('weapon_')): continue
+        try:
+            env=UnityPy.load(d+c); objects={o.path_id:o for o in env.objects}
+            for o in env.objects:
+                if o.type.name!='MonoBehaviour': continue
+                try:
+                    behaviour=o.read_typetree(); script=objects.get(behaviour['m_Script']['m_PathID'])
+                    if script is None or script.read_typetree().get('m_ClassName')!='WeaponPrefab': continue
+                    model=objects.get(behaviour['_weaponObject']['m_PathID'])
+                except Exception: continue
+                if model is None: continue
+                pending=[model.read().m_Transform.read()]
+                while pending:
+                    t=pending.pop(); names.add(t.m_GameObject.read().m_Name)
+                    pending+=[child.read() for child in t.m_Children if child.path_id]
+        except Exception: pass
+    return names
 
 def run(folders,outFile=None):
     result=dict(grips={},handles={},gunHandHandles={},handleAlternates={},gunHandHandleAlternates={},handleMovesWithBolt=[],handleNotches={},thumbCatches={},wellAxes={},slides={},slideBoneInGun={},slideGrips={},rockIn={},palms={}); report=[]
@@ -450,7 +480,7 @@ def run(folders,outFile=None):
                     report.append((family,'wellAxis','ERR',repr(e)[:80]))
             if not charge:
                 try:
-                    slide=slideHold(tree,clips,prefix,names)
+                    slide=slideHold(tree,clips,prefix,names,inHands=inHandsBones(folder),versions=clipVersions)
                     if slide:
                         result['slides'][family]=slide
                         slidePath=bone(P,'/'+slide['bone']); g=setup(tree,clips[next(n for n in names if '_mag_in' in n)]); c={}

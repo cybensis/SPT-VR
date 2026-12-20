@@ -189,7 +189,12 @@ namespace TarkovVR.Source.Weapons
                 {
                     // A pistol: the slide is the handle and its own carrier, and its meshes give where its back end is
                     if (slideBones.TryGetValue(family, out string slideBone))
+                    {
                         ChargingHandle.foundHandleBone = FindRigBone(firearmController, slideBone);
+                        // The data was read off a rig the game doesn't put in hands (a container can carry an old one)
+                        if (ChargingHandle.foundHandleBone == null && ChargingHandle.slideBoneMissingLogged.Add(family))
+                            Plugin.MyLog.LogWarning($"[Reload] {family}: its slide bone '{slideBone}' isn't on the gun, the slide can't be taken by hand");
+                    }
                     ChargingHandle.foundHandleModel = ChargingHandle.foundHandleBone;
                     ChargingHandle.foundHandleCarrier = ChargingHandle.foundHandleBone;
                 }
@@ -505,6 +510,7 @@ namespace TarkovVR.Source.Weapons
             internal static Transform foundHandleCarrier;        // the part that bone sits on when that part is the bolt, else null
             internal static FirearmController rigBonesFor;
             internal static readonly Dictionary<string, Transform> rigBones = new Dictionary<string, Transform>();
+            internal static readonly HashSet<string> slideBoneMissingLogged = new HashSet<string>();
             private static Transform handleMeshesFor;
             private static MeshFilter[] handleMeshes;
             internal static Vector3? foundHandleGrabLocal;
