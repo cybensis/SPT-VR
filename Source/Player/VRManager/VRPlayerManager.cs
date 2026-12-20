@@ -799,6 +799,10 @@ namespace TarkovVR.Source.Player.VRManager
                 }
 
 
+                // This frame's gun hand, like the off hand: the aim runs from one to the other, and a hand a frame behind swings it on every
+                // lean or step
+                PlaceRightHandForGun(fromAction);
+
                 // Virtual gunstock: with the butt seated in the shoulder, the aim pivots about the shoulder instead of the rear hand
                 // (ShoulderStock blends the base in and out). Transforms are passed, not positions, because ShoulderStock works in
                 // tracking space.

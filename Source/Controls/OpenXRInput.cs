@@ -8,8 +8,8 @@ using TarkovVR.Source.Dev;
 namespace TarkovVR.Source.Controls
 {
     // The OpenXR side of VRInput. Reads both controllers through Unity's XR input API, converts OpenXR's grip pose
-    // back into SteamVR's raw pose (what all the hand offsets were tuned on), and runs the hand pose listeners from
-    // onBeforeRender, which is where SteamVR runs them.
+    // back into SteamVR's raw pose (what all the hand offsets were tuned on), and runs the hand pose listeners: at the start of the
+    // frame in game (handsAtFrameStart), from onBeforeRender in menus, which is where SteamVR runs them.
     public static class OpenXRInput
     {
         public const int LEFT_HAND = 0;
@@ -35,6 +35,16 @@ namespace TarkovVR.Source.Controls
         public static float gripFastOpenWindow = 0.1f;      // s
         [Tunable("Grenades", TunableKind.Tune, "A fast open only counts once the wrap is under this (a squeeze shifting near the top isn't an opening).")]
         public static float gripFastOpenCeiling = 0.75f;    // wrap: a squeeze shifting at the top of its range isn't an opening
+
+        // The gun and the arms are placed in Update and LateUpdate. Hands read in onBeforeRender only reach them a frame later, while the
+        // view is this frame's, so a lean (head and hands moving together) showed the gun trailing the eye by a frame of it, more or less
+        // with each frame's length.
+        [Tunable("Sling, stock & weight", TunableKind.Switch, "Both hands are read at the start of the frame, before the gun and arms are placed, so they move with your "
+            + "view when you lean. Off: they are placed from the frame before (the gun shakes against a lean).")]
+        public static bool handsAtFrameStart = true;
+        [Tunable("Sling, stock & weight", TunableKind.Log, "A [HandTiming] line every few seconds of moving your gun hand: how far the hand the gun was placed from is off "
+            + "where it is when the frame is drawn, and how far a frame-old one would be. Logged once a session anyway.")]
+        public static bool logHandTiming = false;
 
         // Extra correction on top of the grip -> raw conversion, in the raw pose's own space
         public static Vector3 rawPosePositionOffset = Vector3.zero;
@@ -101,6 +111,7 @@ namespace TarkovVR.Source.Controls
             public Vector3 angularVelocity;
             public Vector3 gripVelocity;    // the grip point's own velocity, before the spin term moves it to the raw point
             public Vector3 gripToRawWorld;  // the spin term's lever: raw point minus grip, in tracking space
+            public Vector3 gripPosition;    // the grip pose rawPosition came from
         }
 
         private static readonly ControllerState[] controllers =
@@ -116,6 +127,7 @@ namespace TarkovVR.Source.Controls
 
         private static int lastButtonSampleFrame = -1;
         private static int lastPoseSampleFrame = -1;
+        private static bool holdButtonSample;
         private static bool hapticsSupportLogged = false;
 
         private struct QueuedHaptic
@@ -222,7 +234,7 @@ namespace TarkovVR.Source.Controls
         // All buttons move to the new frame together, on the first read of the frame or in Update, like SteamVR
         internal static void SampleButtonsOncePerFrame()
         {
-            if (lastButtonSampleFrame == Time.frameCount)
+            if (holdButtonSample || lastButtonSampleFrame == Time.frameCount)
                 return;
             lastButtonSampleFrame = Time.frameCount;
 
@@ -317,8 +329,32 @@ namespace TarkovVR.Source.Controls
         public static Vector3 GetGripVelocity(int hand) => controllers[hand].gripVelocity;
         public static Vector3 GetGripToRawLever(int hand) => controllers[hand].gripToRawWorld;
 
-        // Runs from onBeforeRender. Left pose listeners first, then right, the order SteamVR fires them in.
-        internal static void UpdatePosesAndFireListeners()
+        // Runs before every other Update (OpenXRInputDriver's execution order)
+        internal static void UpdatePosesAtFrameStart()
+        {
+            if (!handsAtFrameStart || !VRGlobals.inGame || VRGlobals.menuOpen || VRGlobals.vrPlayer == null)
+                return;
+            // The listeners keep reading the last frame's buttons, as they did at its end: by now everything else has acted on those, so a
+            // press that grabs a magazine or a door is claimed before the foregrip can take it
+            holdButtonSample = true;
+            try
+            {
+                UpdatePosesAndFireListeners();
+            }
+            finally
+            {
+                holdButtonSample = false;
+            }
+        }
+
+        internal static void UpdatePosesBeforeRender()
+        {
+            MeasureHandTiming();
+            UpdatePosesAndFireListeners();
+        }
+
+        // The off hand's listeners first: the two-handed aim, in the gun hand's, points at where they put it this frame
+        private static void UpdatePosesAndFireListeners()
         {
             if (lastPoseSampleFrame == Time.frameCount)
                 return;
@@ -327,8 +363,45 @@ namespace TarkovVR.Source.Controls
             foreach (ControllerState controller in controllers)
                 UpdateRawPose(controller);
 
-            VRInput.LeftHandPose.FireOpenXRListeners();
-            VRInput.RightHandPose.FireOpenXRListeners();
+            bool gunHandIsLeft = Handedness.GunHandIsLeft;
+            (gunHandIsLeft ? VRInput.RightHandPose : VRInput.LeftHandPose).FireOpenXRListeners();
+            (gunHandIsLeft ? VRInput.LeftHandPose : VRInput.RightHandPose).FireOpenXRListeners();
+        }
+
+        //--- How old the hand is that the gun was placed from --------------------------------------------------------------------------
+        private const float TIMING_MIN_MOVE = 0.003f;   // m a frame: a hand moving less says nothing about its age
+        private const int TIMING_FRAMES = 300;
+        private static Vector3 timingLastDrawn;
+        private static int timingLastFrame = -10;
+        private static int timingCount;
+        private static bool timingReported;
+        private static float timingPlacedSum, timingPlacedMost, timingFrameOldSum, timingFrameOldMost;
+
+        private static void MeasureHandTiming()
+        {
+            if ((timingReported && !logHandTiming) || !VRGlobals.inGame || VRGlobals.menuOpen)
+                return;
+            ControllerState controller = controllers[Handedness.GunHandIsLeft ? LEFT_HAND : RIGHT_HAND];
+            if (!TryGetDevice(controller) || !controller.device.TryGetFeatureValue(CommonUsages.devicePosition, out Vector3 drawn))
+                return;
+            float frameOld = Vector3.Distance(drawn, timingLastDrawn);
+            bool consecutive = timingLastFrame == Time.frameCount - 1;
+            timingLastDrawn = drawn;
+            timingLastFrame = Time.frameCount;
+            if (!consecutive || frameOld < TIMING_MIN_MOVE)
+                return;
+            float placed = Vector3.Distance(drawn, controller.gripPosition);
+            timingPlacedSum += placed;
+            timingPlacedMost = Mathf.Max(timingPlacedMost, placed);
+            timingFrameOldSum += frameOld;
+            timingFrameOldMost = Mathf.Max(timingFrameOldMost, frameOld);
+            if (++timingCount < TIMING_FRAMES)
+                return;
+            timingReported = true;
+            Plugin.MyLog.LogInfo($"[HandTiming] moving, the gun was placed from a hand {timingPlacedSum / timingCount * 1000f:0.0} mm (most {timingPlacedMost * 1000f:0.0}) off where it is "
+                + $"when the frame is drawn; a frame-old one is {timingFrameOldSum / timingCount * 1000f:0.0} mm (most {timingFrameOldMost * 1000f:0.0}) off. Read at the frame's start: {handsAtFrameStart}");
+            timingCount = 0;
+            timingPlacedSum = timingPlacedMost = timingFrameOldSum = timingFrameOldMost = 0f;
         }
 
         private static void UpdateRawPose(ControllerState controller)
@@ -344,6 +417,7 @@ namespace TarkovVR.Source.Controls
             device.TryGetFeatureValue(CommonUsages.deviceVelocity, out Vector3 gripVelocity);
             device.TryGetFeatureValue(CommonUsages.deviceAngularVelocity, out controller.angularVelocity);
 
+            controller.gripPosition = gripPosition;
             controller.rawRotation = gripRotation * controller.gripToRawRotation;
             controller.rawPosition = gripPosition + gripRotation * controller.gripToRawPosition;
             if (rawPoseRotationOffset != Vector3.zero)
@@ -487,20 +561,22 @@ namespace TarkovVR.Source.Controls
     }
 
     // Added by Plugin only while OpenXR is running
+    [DefaultExecutionOrder(-31000)]   // the hands are read before anything places the gun or the arms
     public class OpenXRInputDriver : MonoBehaviour
     {
         private void OnEnable()
         {
-            Application.onBeforeRender += OpenXRInput.UpdatePosesAndFireListeners;
+            Application.onBeforeRender += OpenXRInput.UpdatePosesBeforeRender;
         }
 
         private void OnDisable()
         {
-            Application.onBeforeRender -= OpenXRInput.UpdatePosesAndFireListeners;
+            Application.onBeforeRender -= OpenXRInput.UpdatePosesBeforeRender;
         }
 
         private void Update()
         {
+            OpenXRInput.UpdatePosesAtFrameStart();
             OpenXRInput.SampleButtonsOncePerFrame();
             OpenXRInput.SendQueuedHaptics();
         }

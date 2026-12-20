@@ -203,7 +203,7 @@ namespace TarkovVR.Source.Controls
         private readonly int hand;
 
         // Our own listeners per input source. With SteamVR, one SteamVR listener per source calls them, which keeps
-        // SteamVR's calling order. With OpenXR, OpenXRInput calls them from onBeforeRender.
+        // SteamVR's calling order. With OpenXR, OpenXRInput calls them once a frame.
         private readonly Dictionary<SteamVR_Input_Sources, UpdateHandler> listeners = new Dictionary<SteamVR_Input_Sources, UpdateHandler>();
         private readonly Dictionary<SteamVR_Input_Sources, SteamVR_Action_Pose.UpdateHandler> steamListeners = new Dictionary<SteamVR_Input_Sources, SteamVR_Action_Pose.UpdateHandler>();
         private readonly List<SteamVR_Input_Sources> sourcesToFire = new List<SteamVR_Input_Sources>();
