@@ -28,9 +28,15 @@ namespace TarkovVR.Patches.Visuals
         [HarmonyPatch(typeof(CloudController), "UpdateParameters")]
         private static void CloudDirectionsPerEye(BuiltinSkyParameters parameters, Camera cam)
         {
-            if (cam == null || !cam.stereoEnabled || cam.stereoActiveEye == Camera.MonoOrStereoscopicEye.Mono)
+            if (cam == null)
                 return;
-            Camera.StereoscopicEye eye = cam.stereoActiveEye == Camera.MonoOrStereoscopicEye.Right ? Camera.StereoscopicEye.Right : Camera.StereoscopicEye.Left;
+            // Alternate eyes aim the camera at one eye, which Unity may report as mono
+            if (!TarkovVR.Source.Graphics.AlternateEyes.OneEyeOf(cam, out Camera.StereoscopicEye eye))
+            {
+                if (!cam.stereoEnabled || cam.stereoActiveEye == Camera.MonoOrStereoscopicEye.Mono)
+                    return;
+                eye = cam.stereoActiveEye == Camera.MonoOrStereoscopicEye.Right ? Camera.StereoscopicEye.Right : Camera.StereoscopicEye.Left;
+            }
             Matrix4x4 projection = cam.GetStereoProjectionMatrix(eye);
             Matrix4x4 view = cam.GetStereoViewMatrix(eye);
             // The eye's frustum in the form the helper takes: vertical FOV, aspect and the off-centre lens shift (m02 / m12 = 2 x shift)

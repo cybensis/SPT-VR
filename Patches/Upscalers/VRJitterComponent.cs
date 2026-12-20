@@ -137,8 +137,10 @@ namespace TarkovVR.Patches.Upscalers
 
         public static Vector2 GetJitterPixelSpace()
         {
-            // Time.frameCount: both eyes get the same jitter index
-            int index = Time.frameCount % CurrentSampleCount;
+            // Time.frameCount: both eyes get the same jitter index. Alternate eyes draw each eye every other frame: step every other
+            // frame there, or each eye gets only the odd or the even samples (an even length: one half of the pixel across)
+            int step = TarkovVR.Source.Graphics.AlternateEyes.Alternating ? Time.frameCount >> 1 : Time.frameCount;
+            int index = step % CurrentSampleCount;
             return GetHaltonValue(index + 1) * jitterSpread;
         }
         private static Vector2 GetHaltonValue(int index)

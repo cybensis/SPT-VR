@@ -118,6 +118,8 @@ namespace TarkovVR.Source.Settings
             public float armLength { get; set; }    // m, shoulder joint to wrist; 0 = never measured
             // On guns with detachable magazines B doesn't run Tarkov's reload: a press drops the magazine, held = the off hand can pull it out
             public bool manualReload { get; set; }
+            // AlternateEyes.Mode: 0 off, 1 both eyes (baseline), 2 alternating, 3 alternating cross-eye, 4 alternating hybrid
+            public int alternateEyesMode { get; set; }
 
             // Vive Wand controller settings
             public float viveWandCrouchTrackpadThreshold { get; set; }
@@ -197,6 +199,7 @@ namespace TarkovVR.Source.Settings
         private static SettingDropDown shadowOptsToggle;
         private static SettingDropDown opticResolutionDropDown;
         private static SettingToggle foveatedToggle;
+        private static SettingDropDown alternateEyesDropDown;
 
         private static ModSettings settings;
         private static readonly string SettingsFilePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "BepInEx\\plugins\\sptvr\\ModSettings.json");
@@ -298,6 +301,13 @@ namespace TarkovVR.Source.Settings
         private static readonly string[] SNAP_TURN_ANGLES = { "30", "45", "90" };
         private static readonly string[] SHADOW_OPTIONS = { "Normal", "Disable Near Shadows", "Distant Shadows (FPS Hit)" };
         private static readonly string[] OPTIC_RESOLUTIONS = { "256", "512", "768", "1024 (Vanilla)" };
+        // On = hybrid; the other modes (A/B baselines) are on DevTools / Ctrl+F11 only
+        private static readonly string[] ALTERNATE_EYE_MODES = { "Off", "On" };
+        private static readonly TarkovVR.Source.Graphics.AlternateEyes.Mode[] ALTERNATE_EYE_MODE_VALUES =
+        {
+            TarkovVR.Source.Graphics.AlternateEyes.Mode.Off,
+            TarkovVR.Source.Graphics.AlternateEyes.Mode.AlternatingHybrid
+        };
 
         private sealed class Row
         {
@@ -489,13 +499,19 @@ namespace TarkovVR.Source.Settings
             shadowOptsToggle = AddDropDown(graphics, "Shadows", SHADOW_OPTIONS, SHADOW_OPTIONS[Mathf.Clamp((int)settings.shadowOpt, 0, 2)], ChangeShadowOpts);
             // The hideout's ~100 shadowed lights are most of its frame time
             AddToggle(graphics, "Disable Hideout Shadows (Saves FPS)", settings.hideoutShadowsOff, SetHideoutShadowsOff);
+            alternateEyesDropDown = AddDropDown(graphics, "Alternate Eye Rendering (AER)", ALTERNATE_EYE_MODES,
+                ALTERNATE_EYE_MODES[AlternateEyesModeIndex()], ChangeAlternateEyesMode,
+                tooltip: "Draws one eye per frame and builds the other from it: a much higher frame rate when your PC can't keep up with the "
+                    + "headset. Fast-changing lights, reflections and effects can shimmer slightly. Leave it off if your frame rate already holds. "
+                    + "Foveated Rendering is off while this is on");
             // FoveatedMask's values are BepInEx config entries (so the SixBench benchmark tool can switch them), not ModSettings;
-            // its debug options stay in the F12 config menu
+            // its debug options stay in the F12 config menu. Hidden while AER is on: FoveatedMask stays off then.
+            Func<bool> foveatedRuns = () => AlternateEyesModeIndex() == 0 || TarkovVR.Source.Graphics.FoveatedMask.allowWithAlternateEyes;
             foveatedToggle = AddToggle(graphics, "Foveated Rendering", TarkovVR.Source.Graphics.FoveatedMask.IsEnabled,
-                TarkovVR.Source.Graphics.FoveatedMask.SetEnabled, tooltip: "Less detail toward the edges of each lens, for GPU time");
+                TarkovVR.Source.Graphics.FoveatedMask.SetEnabled, shownWhen: foveatedRuns, tooltip: "Less detail toward the edges of each lens, for GPU time");
             AddSlider(graphics, "Foveated Inner Radius", 0.2f, 1.2f, () => TarkovVR.Source.Graphics.FoveatedMask.InnerRadius,
                 (value) => TarkovVR.Source.Graphics.FoveatedMask.InnerRadius = value, (v) => v.ToString("0.00"),
-                shownWhen: () => TarkovVR.Source.Graphics.FoveatedMask.IsEnabled, tooltip: "How much of the middle of each lens keeps full detail");
+                shownWhen: () => foveatedRuns() && TarkovVR.Source.Graphics.FoveatedMask.IsEnabled, tooltip: "How much of the middle of each lens keeps full detail");
             AddSlider(graphics, "LOD Bias (FPS Hit)", 0.5f, 2f, () => settings.lodBias,
                 (v) => settings.lodBias = v, (v) => v.ToString("0.00"), tooltip: "Higher = full-detail models further away");
             // Scales Rendering's per-layer clutter cull table; structural layers stay uncapped. Read every frame: applies live.
@@ -756,6 +772,11 @@ namespace TarkovVR.Source.Settings
             // Its value is a BepInEx config entry, which the F12 menu can change while this menu is closed
             if (foveatedToggle != null)
                 foveatedToggle.Toggle.UpdateValue(TarkovVR.Source.Graphics.FoveatedMask.IsEnabled, sendCallback: false);
+            // Ctrl+F11 / DevTools can change the mode while this menu is closed: show and save what runs (not the baseline, not in the menu)
+            if (Array.IndexOf(ALTERNATE_EYE_MODE_VALUES, TarkovVR.Source.Graphics.AlternateEyes.mode) >= 0)
+                settings.alternateEyesMode = (int)TarkovVR.Source.Graphics.AlternateEyes.mode;
+            if (alternateEyesDropDown != null)
+                alternateEyesDropDown.DropDown.SetLabelText(ALTERNATE_EYE_MODES[AlternateEyesModeIndex()]);
             RefreshRows();
             if (_vrSettingsScroll != null)
                 _vrSettingsScroll.verticalNormalizedPosition = 1f;
@@ -1202,6 +1223,24 @@ namespace TarkovVR.Source.Settings
         public static bool GetManualEating()
         {
             return settings.manualEating;
+        }
+
+        // The saved mode's menu row: any alternating mode (older saves) = On, the both-eyes baseline = Off
+        private static int AlternateEyesModeIndex() =>
+            (TarkovVR.Source.Graphics.AlternateEyes.Mode)settings.alternateEyesMode is TarkovVR.Source.Graphics.AlternateEyes.Mode.Alternating
+                or TarkovVR.Source.Graphics.AlternateEyes.Mode.AlternatingCrossEye or TarkovVR.Source.Graphics.AlternateEyes.Mode.AlternatingHybrid ? 1 : 0;
+
+        private static void ChangeAlternateEyesMode(int index)
+        {
+            index = Mathf.Clamp(index, 0, ALTERNATE_EYE_MODE_VALUES.Length - 1);
+            settings.alternateEyesMode = (int)ALTERNATE_EYE_MODE_VALUES[index];
+            TarkovVR.Source.Graphics.AlternateEyes.mode = ALTERNATE_EYE_MODE_VALUES[index];   // applied next frame
+            alternateEyesDropDown.DropDown.SetLabelText(ALTERNATE_EYE_MODES[index]);
+        }
+        // AlternateEyes.Mode, one the menu offers
+        public static int GetAlternateEyesMode()
+        {
+            return (int)ALTERNATE_EYE_MODE_VALUES[AlternateEyesModeIndex()];
         }
 
         private static void SetNativeAA(bool on)

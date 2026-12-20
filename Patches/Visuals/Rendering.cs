@@ -110,12 +110,37 @@ namespace TarkovVR.Patches.Visuals
             __instance.FlippedV = !intoEyeImage || drawnOverBy != null;
         }
 
-        // Draws the desktop window right after the game camera's image is finished, when nothing draws over it (DesktopMirror)
+        // Right after the game camera's image is finished: alternate eyes keep it and draw the skipped eye (AlternateEyes), then the
+        // desktop window is drawn when nothing draws over it (DesktopMirror)
         [HarmonyPostfix]
         [HarmonyPatch(typeof(SSAAImpl), "OnRenderImage")]
         private static void DesktopWindowAfterFinalImage(SSAAImpl __instance, RenderTexture destination)
         {
+            TarkovVR.Source.Graphics.AlternateEyes.AfterFinalImage(__instance._currentCamera, destination, __instance.FlippedV);
             TarkovVR.Source.Graphics.DesktopMirror.AfterFinalImage(__instance._currentCamera, destination);
+        }
+
+        // The game camera's upscale (DLSS / FSR / FSR2 / FSR3, and FSR4 Bridge inside TryRenderFSR3): alternate eyes hand the upscaler
+        // motion vectors that span the eye's last drawing for its duration (AlternateEyes.BeforeUpscale)
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(SSAAImpl), nameof(SSAAImpl.RenderImage), new Type[] { typeof(RenderTexture), typeof(RenderTexture), typeof(bool), typeof(CommandBuffer) })]
+        private static void AlternateEyesBeforeUpscale(SSAAImpl __instance)
+        {
+            TarkovVR.Source.Graphics.AlternateEyes.BeforeUpscale(__instance._currentCamera);
+        }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(SSAAImpl), nameof(SSAAImpl.RenderImage), new Type[] { typeof(RenderTexture), typeof(RenderTexture), typeof(bool), typeof(CommandBuffer) })]
+        private static void AlternateEyesAfterUpscale()
+        {
+            TarkovVR.Source.Graphics.AlternateEyes.AfterUpscale();
+        }
+
+        // True when another headset camera (uiCam) draws into the eye images after this one this frame: the eye image then holds the
+        // picture upside down until that camera turns it back
+        internal static bool EyeImageDrawnOver(Camera camera)
+        {
+            return camera != null && LaterEyeCamera(camera) != null;
         }
 
         // Finds an enabled headset camera that draws into the eye images after this one (higher depth, no target texture), i.e. uiCam

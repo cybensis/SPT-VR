@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using BepInEx.Configuration;
+using TarkovVR.Source.Dev;
 using TarkovVR.Source.Player.VRManager;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -20,6 +21,7 @@ namespace TarkovVR.Source.Graphics
     //    global then points at the filled copy for the rest of the eye's render (fog, AO, SSR and FSR read it).
     //  - AfterLighting: the lit image is filled from the neighbours (before the skybox, forward and transparent passes).
     //  - The circle's centre is the middle of each lens, or where you look on a headset with eye tracking (OpenXR eye gaze).
+    //  - Off while alternate eyes is on (allowWithAlternateEyes): AER moves pixels by depth and vectors, guesses in the skipped blocks.
     // Config section "Foveated Masking" (BepInEx: F12; SixBench can A/B "Enabled").
     public static class FoveatedMask
     {
@@ -40,6 +42,9 @@ namespace TarkovVR.Source.Graphics
         // true = a masked pixel is filled from the nearest rendered pixels along both axes, weighted by distance, with the axis across
         // a depth edge counting less. false = the average of the two pixels 2 px away along one axis.
         public static bool interpolatedFill = true;
+        [Tunable("Alternate eyes", TunableKind.Switch, "Let foveated masking run while alternate eyes is on. Off = it stays off then (your Foveated Rendering setting is kept): "
+            + "the warp moves pixels by depth and motion vectors, and in the blocks the mask skips those are guesses = more artifacts around edges and moving things")]
+        public static bool allowWithAlternateEyes = false;
 
         private const string ShaderName = "Hidden/SPTVR/FoveatedMask";
         private const int PassMask = 0, PassDepthFill = 1, PassGBufferFill = 2, PassColorFill = 3;
@@ -61,6 +66,7 @@ namespace TarkovVR.Source.Graphics
         private static RenderTexture depthCopy;
         private static bool builtShowHoles, builtRedirect;
         private static bool loggedAttach, loggedRedirectCheck, loggedAlternate;
+        private static bool offForAlternateEyes;
         private static int lastJitterFrame = -1000;
         // Set after an error: masking stays off for this session. Never written to the config, so the user's setting is kept.
         private static bool faulted;
@@ -122,7 +128,11 @@ namespace TarkovVR.Source.Graphics
                 Camera headset = VRGlobals.VRCam;
                 if (camera == null || camera != headset)
                     return;
-                bool wanted = !faulted && enabledSetting != null && enabledSetting.Value && XRSettings.enabled
+                bool heldOffNow = AlternateEyes.Alternating && !allowWithAlternateEyes;
+                if (heldOffNow != offForAlternateEyes && enabledSetting != null && enabledSetting.Value)
+                    Plugin.MyLog.LogInfo(heldOffNow ? "[Foveated] off while alternate eyes is on" : "[Foveated] back on (alternate eyes off)");
+                offForAlternateEyes = heldOffNow;
+                bool wanted = !faulted && enabledSetting != null && enabledSetting.Value && XRSettings.enabled && !heldOffNow
                     && camera.actualRenderingPath == RenderingPath.DeferredShading && EnsureMaterial();
                 int width = camera.pixelWidth, height = camera.pixelHeight;
                 if (!wanted || width <= 0 || height <= 0)
@@ -144,7 +154,9 @@ namespace TarkovVR.Source.Graphics
                     centre = Vector2.Lerp(centre, gazeCentre, gazeWeight);
                 float radius = Mathf.Lerp(innerRadiusSetting.Value, gazeInnerRadiusSetting.Value, gazeWeight);
                 bool alternate = alternateSetting.Value || (alternateWithUpscaler && UpscalerJittering());
-                float parity = alternate ? (Time.frameCount & 1) : 0f;
+                // Alternate eyes draw each eye every other frame: swap on every other frame there, so each eye still swaps
+                int swapFrame = AlternateEyes.Alternating ? Time.frameCount >> 1 : Time.frameCount;
+                float parity = alternate ? (swapFrame & 1) : 0f;
                 if (alternate && !loggedAlternate)
                 {
                     loggedAlternate = true;

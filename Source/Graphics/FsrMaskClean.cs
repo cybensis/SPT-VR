@@ -102,7 +102,8 @@ namespace TarkovVR.Source.Graphics
 
         public static void End() { active = false; }
 
-        // FSR's depth / motion inputs: the cleaned copies while a call is being recorded, else the built-in textures.
+        // FSR's depth / motion inputs: the cleaned copies while a call is being recorded, else the built-in textures (motion: alternate
+        // eyes' vectors spanning the eye's last drawing when it made them; the cleaned copy is taken from those).
         public static RenderTargetIdentifier Remap(BuiltinRenderTextureType type)
         {
             if (active)
@@ -110,6 +111,8 @@ namespace TarkovVR.Source.Graphics
                 if (type == BuiltinRenderTextureType.MotionVectors) return mvCopy;
                 if (type == BuiltinRenderTextureType.ResolvedDepth) return depthCopy;
             }
+            if (type == BuiltinRenderTextureType.MotionVectors && AlternateEyes.UpscalerMotion != null)
+                return AlternateEyes.UpscalerMotion;
             return new RenderTargetIdentifier(type);
         }
 
