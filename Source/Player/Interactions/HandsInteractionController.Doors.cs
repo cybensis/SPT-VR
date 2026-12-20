@@ -16,21 +16,26 @@ namespace TarkovVR.Source.Player.Interactions
                 PhysicalDoors.Tick(this, false, false, "out of a raid", "out of a raid");
                 return;
             }
-            bool armsBusy = VRGlobals.usingItem || EatingInteractionController.ManualActive || WeaponPatches.grenadeEquipped;
-            bool offHandFree = !armsBusy && !VRGlobals.vrPlayer.isSupporting
-                && !HoldsLoot(false) && !(isSummoningLoot && !heldInDominantHand) && SecondHandFree(false)
+            // The hands by role (Handedness): with the gun or a grenade in the left hand, the off hand is the right controller
+            bool armsBusy = VRGlobals.usingItem || EatingInteractionController.ManualActive;
+            // A grenade takes the hand holding it; the other is free unless it's on the ring or holding the pin out (GrenadeHold)
+            bool grenade = WeaponPatches.grenadeEquipped;
+            bool offHandOnRing = grenade && GrenadeHold.OffHandBusy;
+            bool offHandFree = !armsBusy && !offHandOnRing && !VRGlobals.vrPlayer.isSupporting
+                && !HoldsLoot(false) && !(isSummoningLoot && !heldInDominantHand) && HandClearOfGun(false)
                 && !leftHandState.inScope && !leftHandState.inBackpack && !leftHandState.inHeadGear;
-            bool dominantHandFree = !armsBusy && !HoldsLoot(true) && !(isSummoningLoot && heldInDominantHand)
-                && SecondHandFree(true) && !VRReloadController.GunHandHolds;
+            bool dominantHandFree = !armsBusy && !grenade && !HoldsLoot(true) && !(isSummoningLoot && heldInDominantHand)
+                && HandClearOfGun(true) && !VRReloadController.GunHandHolds;
             // A held door or key stays held while the hand passes through the reach zones. It is let go only when the hand takes
             // something else (null = nothing did).
-            string offHandTakenBy = armsBusy ? "an item, food or a grenade"
+            string offHandTakenBy = armsBusy ? "an item or food"
+                : offHandOnRing ? "the grenade's ring"
                 : VRGlobals.vrPlayer.isSupporting ? "the foregrip"
                 : HoldsLoot(false) || (isSummoningLoot && !heldInDominantHand) ? "loot"
                 : VRReloadController.OwnsOffHand ? "the reload"
-                : Handedness.GunInLeftHand ? "the gun"
                 : bodyInteractionArmed && !bodyGrabDominant ? "a body" : null;
-            string dominantHandTakenBy = armsBusy ? "an item, food or a grenade"
+            string dominantHandTakenBy = armsBusy ? "an item or food"
+                : grenade ? "a grenade"
                 : HoldsLoot(true) || (isSummoningLoot && heldInDominantHand) ? "loot"
                 : !(ChestHang.Detached || VRGlobals.player.HandsIsEmpty) || VRReloadController.GunHandHolds || VRReloadController.ChargingHandle.HandleInGunHand ? "the gun"
                 : bodyInteractionArmed && bodyGrabDominant ? "a body"

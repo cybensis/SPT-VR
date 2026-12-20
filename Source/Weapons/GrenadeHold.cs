@@ -495,7 +495,8 @@ namespace TarkovVR.Source.Weapons
         private static bool OffHandFree()
         {
             var hands = VRGlobals.handsInteractionController;
-            return VRGlobals.vrPlayer != null && hands != null && hands.heldItem == null && !VRReloadController.OffHandHolds;
+            return VRGlobals.vrPlayer != null && hands != null && hands.heldItem == null && !VRReloadController.OffHandHolds
+                && !Player.Interactions.PhysicalDoors.HoldsDoor(false);
         }
 
         // Pin out, ring on the finger: taking the ring away from the grenade and bringing it back latches the hand where the pin came out

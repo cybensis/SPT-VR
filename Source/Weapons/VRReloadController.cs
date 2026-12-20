@@ -1756,8 +1756,8 @@ namespace TarkovVR.Source.Weapons
         {
             if (handLatched && handLatch != null && latchedOnRightArm == rightArm)
                 return handLatch;
-            // A finger in a grenade's ring (GrenadeHold)
-            return GrenadeHold.ArmLatch(rightArm);
+            // A finger in a grenade's ring (GrenadeHold), a hand on a door or a key in its lock (PhysicalDoors)
+            return GrenadeHold.ArmLatch(rightArm) ?? Player.Interactions.PhysicalDoors.ArmLatch(rightArm);
         }
 
         private static void LatchHand(Transform holder, bool gunHand = false)

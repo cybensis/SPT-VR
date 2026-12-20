@@ -109,10 +109,10 @@ namespace TarkovVR.Source.Player.Interactions
         //------------------------------------------------------------------------------------------------------------------------------------------------------------
         // Used by the rest of the mod
 
-        // The key a hand holds, for the fingers to close on (HandsInteractionController.Grasp)
+        // The key a hand holds, for the fingers to close on (HandsInteractionController.Grasp, by the finger pass's arm)
         internal static bool KeyGraspTarget(bool dominant, out Component key)
         {
-            KeyHold keyHold = keyHolds[dominant ? 1 : 0];
+            KeyHold keyHold = keyHolds[HoldIndexOnArm(dominant)];
             key = keyHold.state >= KeyState.InHand && keyHold.prop != null ? keyHold.prop.transform : null;
             return key != null;
         }
@@ -255,7 +255,7 @@ namespace TarkovVR.Source.Player.Interactions
 
         private static bool SpawnKey(KeyHold keyHold)
         {
-            Transform palm = keyHands.PalmBone(keyHold.dominant);
+            Transform palm = keyHands.PalmBone(OnRightArm(keyHold.dominant));
             ObjectsFactory factory = Singleton<ObjectsFactory>.Instance;
             if (palm == null || factory == null || keyHold.key == null || keyHold.key.Item == null)
                 return false;
@@ -476,11 +476,10 @@ namespace TarkovVR.Source.Player.Interactions
 
         private static void Seat(KeyHold keyHold, Vector3 lockPoint, Vector3 inward)
         {
-            LimbIK armIk = keyHold.dominant ? VRGlobals.ikManager.rightArmIk : VRGlobals.ikManager.leftArmIk;
-            GameObject rigHand = keyHold.dominant ? VRGlobals.vrPlayer.RightHand : VRGlobals.vrPlayer.LeftHand;
-            if (armIk == null || armIk.solver == null || armIk.solver.bone3 == null || rigHand == null)
+            LimbIK armIk = HoldArmIk(keyHold.dominant);
+            Transform rig = HoldRig(keyHold.dominant);
+            if (armIk == null || armIk.solver == null || armIk.solver.bone3 == null || rig == null)
                 return;
-            Transform rig = rigHand.transform;
             Transform propTransform = keyHold.prop.transform;
             Door door = keyHold.door;
 

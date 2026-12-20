@@ -94,13 +94,17 @@ namespace TarkovVR.Source.Player.Interactions
         }
 
         // The hand is on nothing else that takes its grip (the same gates the loot pointer uses for that hand)
-        private bool SecondHandFree(bool dominant)
+        private bool SecondHandFree(bool dominant) => HandClearOfGun(dominant) && (dominant || !Handedness.GunInLeftHand);
+
+        // Not on a body, and out of the gun's own grabs (the foregrip, a magazine, the gun's grip, a gun on the body). The doors use
+        // this alone: they draw the off hand on the right arm while the gun is in the left hand (PhysicalDoors.OnRightArm).
+        private bool HandClearOfGun(bool dominant)
         {
             if (bodyInteractionArmed && bodyGrabDominant == dominant)
                 return false;
             if (dominant)
                 return DominantHandFree();
-            return !NearForegrip() && !VRReloadController.OwnsOffHand && !Handedness.GunInLeftHand && !ChestHang.OffHandAtGunGrip && !BodyWeapons.OffHandAtBodyGun;
+            return !NearForegrip() && !VRReloadController.OwnsOffHand && !ChestHang.OffHandAtGunGrip && !BodyWeapons.OffHandAtBodyGun;
         }
 
         private void BeginSecondHand(bool secondDominant, GraspShape shape)

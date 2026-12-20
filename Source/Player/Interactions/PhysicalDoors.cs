@@ -155,10 +155,46 @@ namespace TarkovVR.Source.Player.Interactions
         // True when the hand holds a door, or a key for one. Its grip is in use, so the loot pointer, body grab and corpse tap skip it.
         internal static bool HoldsDoor(bool dominant) => holds[dominant ? 1 : 0].held || HoldsKey(dominant ? 1 : 0);
 
-        // What the fingers close on (HandsInteractionController.Grasp): the handle, or the door when it was taken by its panel
+        // holds / keyHolds are by the controller's role (dominant = the gun hand's grip, trigger, haptics). The arm that role's hand is
+        // drawn with is the right one for the gun hand, except with the gun (or a grenade) in the left hand: Tarkov's left arm holds it
+        // there and the free right controller is drawn by the right arm on VRPlayerManager.RightControllerHand (RealLeftHandedPatches,
+        // as VRReloadController's latch).
+        private static bool OnRightArm(bool dominant) => dominant != Handedness.GunInLeftHand;
+
+        private static int HoldIndexOnArm(bool rightArm) => rightArm != Handedness.GunInLeftHand ? 1 : 0;
+
+        // The rig point the role's controller drives, in the arm's own hand pose
+        private static Transform HoldRig(bool dominant)
+        {
+            if (Handedness.GunInLeftHand)
+            {
+                Transform controllerHand = dominant ? VRGlobals.vrPlayer.LeftControllerHand : VRGlobals.vrPlayer.RightControllerHand;
+                if (controllerHand != null)
+                    return controllerHand;
+            }
+            GameObject rigHand = dominant ? VRGlobals.vrPlayer.RightHand : VRGlobals.vrPlayer.LeftHand;
+            return rigHand != null ? rigHand.transform : null;
+        }
+
+        private static LimbIK HoldArmIk(bool dominant) => OnRightArm(dominant) ? VRGlobals.ikManager.rightArmIk : VRGlobals.ikManager.leftArmIk;
+
+        // The door hold or seated key on that arm, for RealLeftHandedPatches (the gun in the left hand): it leaves that arm's target alone
+        internal static Transform ArmLatch(bool rightArm)
+        {
+            Hold hold = holds[HoldIndexOnArm(rightArm)];
+            if ((hold.held || hold.releasing) && hold.latch != null && hold.armIk != null && hold.armIk.solver.target == hold.latch)
+                return hold.latch;
+            KeyHold keyHold = keyHolds[HoldIndexOnArm(rightArm)];
+            if (keyHold.latch != null && keyHold.armIk != null && keyHold.armIk.solver.target == keyHold.latch)
+                return keyHold.latch;
+            return null;
+        }
+
+        // What the fingers close on (HandsInteractionController.Grasp, by the finger pass's arm: dominant = the right hand's fingers): the
+        // handle, or the door when it was taken by its panel
         internal static bool GraspTarget(bool dominant, out Component target, out Transform latch)
         {
-            Hold hold = holds[dominant ? 1 : 0];
+            Hold hold = holds[HoldIndexOnArm(dominant)];
             target = null;
             latch = null;
             if (!hold.held || hold.door == null || hold.latch == null)
@@ -325,12 +361,11 @@ namespace TarkovVR.Source.Player.Interactions
 
         private static void TryGrab(HandsInteractionController hands, Hold hold)
         {
-            GameObject rigHand = hold.dominant ? VRGlobals.vrPlayer.RightHand : VRGlobals.vrPlayer.LeftHand;
-            Transform rig = rigHand != null ? rigHand.transform : null;
-            LimbIK armIk = hold.dominant ? VRGlobals.ikManager.rightArmIk : VRGlobals.ikManager.leftArmIk;
+            Transform rig = HoldRig(hold.dominant);
+            LimbIK armIk = HoldArmIk(hold.dominant);
             if (rig == null || armIk == null || armIk.solver == null)
                 return;
-            Vector3 palm = hands.PalmOrigin(hold.dominant);
+            Vector3 palm = hands.PalmOrigin(OnRightArm(hold.dominant));
             if (!FindDoorAt(palm, out Door door, out bool onHandle))
                 return;
             if (door.DoorState == EDoorState.Interacting || door.DoorState == EDoorState.Breaching)
