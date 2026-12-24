@@ -102,6 +102,18 @@ namespace TarkovVR.Source.Player.VRManager
 
         public static bool Active => enabled && VRSettings.SmoothScopeAim() && VRSettings.GetAimSteadyStrength() > 0f;
 
+        // The aim is measured another way from here (the off hand took or left the gun), without the hand having turned
+        public static void StartFrom(Quaternion target, Transform frame)
+        {
+            Quaternion raw = Quaternion.Inverse(frame != null ? frame.rotation : Quaternion.identity) * target;
+            state.filtered = raw;
+            state.lastRaw = raw;
+            state.offTarget = Vector3.zero;
+            state.heldBack = Vector3.zero;
+            if (stateFrame == Time.frameCount)
+                frameStart = state;
+        }
+
         // Returns the hand's world rotation, steadied for this frame. frame = the transform the hand moves with (the rig).
         public static Quaternion Filter(Quaternion target, Transform frame, float dt)
         {

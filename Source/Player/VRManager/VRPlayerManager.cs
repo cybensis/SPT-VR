@@ -340,7 +340,6 @@ namespace TarkovVR.Source.Player.VRManager
             Interactions.HandCollision.Apply();
         }
         private float controllerLength = 0.175f;
-        private Quaternion initialRightHandRotation;
         public bool isEnteringTwoHandedMode = false;
         public Transform rawRightHand;
 
@@ -751,6 +750,34 @@ namespace TarkovVR.Source.Player.VRManager
             }
         }
 
+        // Turns the gun (rawRightHand) toward RightHand's aim: the aim steadying, then the weight or the smoothing. After the off hand let go,
+        // the swing over to the gun hand's own aim (GunHandover) goes on top, outside the weight, so it can't set the gun rocking.
+        private void TurnGun(bool twoHanded, bool justLetGo, out bool weightFeel)
+        {
+            ChooseAimSmoothing(out weightFeel);
+            Transform rig = rawRightHand.transform.parent;
+            Quaternion shown = rawRightHand.transform.rotation;
+            Quaternion gun = shown * Quaternion.Inverse(GunHandover.Drawn);
+            if (justLetGo)
+            {
+                AimSteady.StartFrom(RightHand.transform.rotation, rig);
+                gun = weightFeel ? WeaponWeightFeel.Main.LeaveOneHanded(gun, RightHand.transform.rotation, gun * Quaternion.Inverse(shown) * BarrelDir(), rig) : RightHand.transform.rotation;
+            }
+
+            Quaternion aimTarget = AimSteady.Filter(RightHand.transform.rotation, rig, Time.deltaTime);
+            if (weightFeel)
+                gun = WeaponWeightFeel.Main.Step(gun, aimTarget, gun * Quaternion.Inverse(shown) * BarrelDir(), VRGlobals.firearmController.ErgonomicWeight, twoHanded,
+                    Time.deltaTime, rig, RightHand.transform);
+            else if (smoothingFactor != 50)
+                gun = Quaternion.Slerp(gun, aimTarget, smoothingFactor * Time.deltaTime);
+            else
+                gun = aimTarget;
+
+            if (justLetGo)
+                GunHandover.Begin(shown, gun);
+            rawRightHand.transform.rotation = gun * GunHandover.Advance();
+        }
+
         private void UpdateRightHand(VRPose fromAction, SteamVR_Input_Sources fromSource)
         {
             if (!RightHand)
@@ -818,39 +845,23 @@ namespace TarkovVR.Source.Player.VRManager
                     // Set the left hand IK back to the original gun position
                     VRGlobals.player._markers[0] = WeaponPatches.previousLeftHandMarker;
                     isEnteringTwoHandedMode = true;
-                    initialRightHandRotation = RightHand.transform.localRotation;
-                    RightHand.transform.rotation = combinedRotation;
-                    Quaternion newLocalRotation = RightHand.transform.localRotation;
-                    // The one-handed local rotation vs the one pointing at the left hand. Applied to every local rotation while two-handing,
-                    // so the gun starts with the exact rotation it had one-handed.
-                    rightHandRotationOffset = Quaternion.Inverse(newLocalRotation) * initialRightHandRotation;
+                    // The turn from the line between the hands to the gun, kept for the whole hold. Taken from where the gun is, not from the
+                    // gun hand: one-handed the gun sags below its hand, so starting from the hand would lift the muzzle.
+                    Quaternion aimAtGrab = RightHand.transform.rotation;
+                    if (GunHandover.enabled)
+                    {
+                        GunHandover.Clear();
+                        aimAtGrab = rawRightHand.transform.rotation;
+                        if (VRSettings.GetWeaponWeightOn())
+                            aimAtGrab = WeaponWeightFeel.Main.TakeTwoHanded(aimAtGrab, BarrelDir(), rawRightHand.transform.parent);
+                        AimSteady.StartFrom(aimAtGrab, rawRightHand.transform.parent);
+                    }
+                    rightHandRotationOffset = Quaternion.Inverse(combinedRotation) * aimAtGrab;
                 }
+                GunHandover.HoldingTwoHanded();
                 // The rotation offset has to go on before the smoothing slerp: RightHand carries it here, and is overwritten further down
-                RightHand.transform.rotation = combinedRotation;
-                RightHand.transform.localRotation *= rightHandRotationOffset;
-
-                ChooseAimSmoothing(out bool weightFeel);
-                Quaternion aimTarget = AimSteady.Filter(RightHand.transform.rotation, rawRightHand.transform.parent, Time.deltaTime);
-
-                if (weightFeel)
-                {
-                    rawRightHand.transform.rotation = WeaponWeightFeel.Main.Step(rawRightHand.transform.rotation,
-                        aimTarget, BarrelDir(), VRGlobals.firearmController.ErgonomicWeight,
-                        true, Time.deltaTime, rawRightHand.transform.parent, RightHand.transform);
-                }
-                else if (smoothingFactor != 50)
-                {
-                    rawRightHand.transform.rotation = Quaternion.Slerp(rawRightHand.transform.rotation, aimTarget, smoothingFactor * Time.deltaTime);
-                }
-                else if (aimTarget != RightHand.transform.rotation)
-                {
-                    rawRightHand.transform.rotation = aimTarget;
-                }
-                else
-                {
-                    rawRightHand.transform.rotation = combinedRotation;
-                    rawRightHand.transform.localRotation *= rightHandRotationOffset;
-                }
+                RightHand.transform.rotation = combinedRotation * rightHandRotationOffset;
+                TurnGun(twoHanded: true, justLetGo: false, out bool weightFeel);
 
                 PlaceRightHandForGun(fromAction);
 
@@ -876,6 +887,7 @@ namespace TarkovVR.Source.Player.VRManager
             }
             else
             {
+                bool justLetGo = false;
                 if (isWeapPistol && isSupporting && !isEnteringTwoHandedMode)
                 {
                     // Disable other left hand IK tracking
@@ -896,28 +908,13 @@ namespace TarkovVR.Source.Player.VRManager
                     VRGlobals.player._markers[0] = LeftHand.transform;
                     HandTargets.Set(VRGlobals.ikManager.leftArmIk, LeftHand.transform, HandOwner.SupportGrip);
                     VRGlobals.ikManager.leftArmIk.enabled = true;
-                    rawRightHand.transform.rotation = RightHand.transform.rotation;
+                    justLetGo = GunHandover.JustLetGo;
+                    if (!justLetGo)
+                        rawRightHand.transform.rotation = RightHand.transform.rotation;
                 }
 
                 PlaceRightHandForGun(fromAction);
-
-                ChooseAimSmoothing(out bool weightFeel);
-                Quaternion aimTarget = AimSteady.Filter(RightHand.transform.rotation, rawRightHand.transform.parent, Time.deltaTime);
-
-                if (weightFeel)
-                {
-                    rawRightHand.transform.rotation = WeaponWeightFeel.Main.Step(rawRightHand.transform.rotation,
-                        aimTarget, BarrelDir(), VRGlobals.firearmController.ErgonomicWeight,
-                        isSupporting, Time.deltaTime, rawRightHand.transform.parent, RightHand.transform);
-                }
-                else if (smoothingFactor != 50)
-                {
-                    rawRightHand.transform.rotation = Quaternion.Slerp(rawRightHand.transform.rotation, aimTarget, smoothingFactor * Time.deltaTime);
-                }
-                else
-                {
-                    rawRightHand.transform.rotation = aimTarget;
-                }
+                TurnGun(isSupporting, justLetGo, out bool weightFeel);
 
                 if (smoothingFactor != 50 && !(weightFeel && WeaponWeightFeel.physicsWeight))
                 {
@@ -1043,7 +1040,6 @@ namespace TarkovVR.Source.Player.VRManager
                     {
                         if (isWeapPistol)
                             VRGlobals.player._markers[0] = WeaponPatches.previousLeftHandMarker;
-                        initialRightHandRotation = rawRightHand.transform.rotation;
                         isSupporting = true;
                         if (UIPatches.stancePanel)
                             UIPatches.stancePanel.AnimatedHide();
@@ -1189,7 +1185,6 @@ namespace TarkovVR.Source.Player.VRManager
                 return;
             if (isWeapPistol)
                 VRGlobals.player._markers[0] = WeaponPatches.previousLeftHandMarker;
-            initialRightHandRotation = rawRightHand.transform.rotation;
             isSupporting = true;
             handLock = true;
             supportZoneBlip.MarkInside();

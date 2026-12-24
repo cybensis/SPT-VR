@@ -164,7 +164,7 @@ namespace TarkovVR.Source.Player.VRManager
             Vector3 swingError = Mathf.Abs(angle) > 1e-4f && !float.IsInfinity(axis.x)
                 ? axis.normalized * (angle * Mathf.Deg2Rad) : Vector3.zero;
             float k = springBase / Mathf.Max(ergoWeight, 1f) * (twoHanded ? supportStiffness : 1f);
-            k *= ShoulderStock.SpringMult;   // a seated stock braces the gun (tighter spring)
+            k *= Brace(twoHanded);
             float damping = 2f * dampingRatio * Mathf.Sqrt(k);
             Vector3 acceleration = k * swingError - damping * swingVel;
 
@@ -221,6 +221,7 @@ namespace TarkovVR.Source.Player.VRManager
         private Quaternion localOrientation = Quaternion.identity;  // the gun's orientation in the frame
         private Vector3 localSpin;                                  // rad/s, in the frame's axes
         private Quaternion lastLocalTarget = Quaternion.identity;
+        private Quaternion lastSag = Quaternion.identity;   // the sag in the last goal (goal = sag * target)
         private Vector3 handSpin;                                   // rad/s, the hand's own turn rate (smoothed)
         private Quaternion lastWorldOutput = Quaternion.identity;
         private bool haveHandPosition;
@@ -250,20 +251,14 @@ namespace TarkovVR.Source.Player.VRManager
             Vector3 handSpinNow = RotationVector(localTarget * Quaternion.Inverse(lastLocalTarget)) / dt;
             handSpin = Vector3.Lerp(handSpin, handSpinNow, 1f - Mathf.Exp(-dt / Mathf.Max(handSpinSmoothing, 1e-3f)));
 
-            // The gun: its mass, as a rod along the bore from the stock (pistols: the grip) to the muzzle, turned about the grip
-            GunBody(barrelDir, out float mass, out float muzzleReach);
-            mass *= Settings.VRSettings.GetWeaponWeightAmount();
-            bool pistol = VRGlobals.vrPlayer != null && VRGlobals.vrPlayer.isWeapPistol;
-            float length = muzzleReach + (pistol ? 0f : stockBehindGrip);
-            float centreAhead = muzzleReach - length * 0.5f;
+            HeldGun(barrelDir, out float mass, out float muzzleReach, out float length, out float centreAhead);
             float acrossInertia = Mathf.Max(mass * (length * length / 12f + centreAhead * centreAhead), 1e-4f);
             float boreInertia = Mathf.Max(mass * boreRadius * boreRadius, 1e-5f);
             Vector3 bore = (toLocal * barrelDir).normalized;
             Vector3 down = toLocal * Vector3.down;
 
-            // Its weight torque about the grip (none in free fall), and a push-off or landing as a jolt of that weight
-            UpdateBody();
-            Vector3 weightTorque = frameWeightless ? Vector3.zero : Vector3.Cross(bore * centreAhead, down * (mass * GRAVITY));
+            // Its weight, and a push-off or landing as a jolt of it
+            Vector3 weightTorque = WeightTorque(bore, down, mass, centreAhead);
             if (jumpInertia && frameSpeedChange > 0f && lastJumpDipFrame != Time.frameCount)
             {
                 lastJumpDipFrame = Time.frameCount;
@@ -275,13 +270,9 @@ namespace TarkovVR.Source.Player.VRManager
                 SwingByHandMove(gunHand, frame, bore * centreAhead, mass, bore, acrossInertia, boreInertia);
 
             float lever = SupportLever();
-            float strength = (wristStrength + (twoHanded ? supportForce * lever : 0f)) * ShoulderStock.SpringMult;
-            float stiffness = (wristGripStiffness + (twoHanded ? supportGripStiffness * lever * lever : 0f)) * ShoulderStock.SpringMult;
-            // The sag: the weight against its own hold
-            float sagStiffness = (sagWristStiffness + (twoHanded ? sagSupportStiffness * lever * lever : 0f)) * ShoulderStock.SpringMult;
-            float sagDegrees = Mathf.Min(weightTorque.magnitude / Mathf.Max(sagStiffness, 1f) * Mathf.Rad2Deg, maxSag);
-            Vector3 sagAxis = Vector3.Cross(bore, down);
-            Quaternion sag = sagDegrees > 1e-3f && sagAxis.sqrMagnitude > 1e-6f ? Quaternion.AngleAxis(sagDegrees, sagAxis.normalized) : Quaternion.identity;
+            float strength = (wristStrength + (twoHanded ? supportForce * lever : 0f)) * Brace(twoHanded);
+            float stiffness = (wristGripStiffness + (twoHanded ? supportGripStiffness * lever * lever : 0f)) * Brace(twoHanded);
+            Quaternion sag = Sag(bore, down, weightTorque, twoHanded, out float sagDegrees);
 
             // How quickly it follows: the hold against its inertia, across the bore and about it
             float softest = 2f * Mathf.PI * Mathf.Max(minHoldFrequency, 0.1f);
@@ -327,6 +318,7 @@ namespace TarkovVR.Source.Player.VRManager
             // A thousand products a second drift off unit length, and Quaternion.Angle then reads our own output as moved by someone else
             localOrientation = Normalized(localOrientation);
             lastLocalTarget = localTarget;
+            lastSag = sag;
 
             // Never more than maxLagDegrees off the hand: at the cap it is carried along with the hand
             float lag = Quaternion.Angle(localOrientation, localTarget);
@@ -342,6 +334,74 @@ namespace TarkovVR.Source.Player.VRManager
                     + $" hold {stiffness:0} N m/rad = {acrossOmega / (2f * Mathf.PI):0.0} Hz, strength {strength:0} N m"
                     + $" ({(twoHanded ? $"two-handed, hands {lever * 100f:0} cm apart" : "one hand")}), sag {sagDegrees:0.0} deg, {lag:0.0} deg behind the hand");
             }
+            lastWorldOutput = frameRotation * localOrientation;
+            return lastWorldOutput;
+        }
+
+        // A seated stock braces the gun. Only two-handed: ShoulderStock isn't updated one-handed and still has the last hold's value.
+        private static float Brace(bool twoHanded) => twoHanded ? ShoulderStock.SpringMult : 1f;
+
+        // The gun as a rod along the bore from the stock (pistols: the grip) to the muzzle, turned about the grip
+        private static void HeldGun(Vector3 barrelDir, out float mass, out float muzzleReach, out float length, out float centreAhead)
+        {
+            GunBody(barrelDir, out mass, out muzzleReach);
+            mass *= Settings.VRSettings.GetWeaponWeightAmount();
+            bool pistol = VRGlobals.vrPlayer != null && VRGlobals.vrPlayer.isWeapPistol;
+            length = muzzleReach + (pistol ? 0f : stockBehindGrip);
+            centreAhead = muzzleReach - length * 0.5f;
+        }
+
+        // The gun's weight torque about the grip (none in free fall)
+        private static Vector3 WeightTorque(Vector3 bore, Vector3 down, float mass, float centreAhead)
+        {
+            UpdateBody();
+            return frameWeightless ? Vector3.zero : Vector3.Cross(bore * centreAhead, down * (mass * GRAVITY));
+        }
+
+        // How far the weight turns the muzzle down against its own hold
+        private static Quaternion Sag(Vector3 bore, Vector3 down, Vector3 weightTorque, bool twoHanded, out float degrees)
+        {
+            float lever = SupportLever();
+            float stiffness = (sagWristStiffness + (twoHanded ? sagSupportStiffness * lever * lever : 0f)) * Brace(twoHanded);
+            degrees = Mathf.Min(weightTorque.magnitude / Mathf.Max(stiffness, 1f) * Mathf.Rad2Deg, maxSag);
+            Vector3 axis = Vector3.Cross(bore, down);
+            return degrees > 1e-3f && axis.sqrMagnitude > 1e-6f ? Quaternion.AngleAxis(degrees, axis.normalized) : Quaternion.identity;
+        }
+
+        // The off hand takes the gun: returns the aim that keeps it resting right where it is, with the two-handed sag, and carries on from there
+        public Quaternion TakeTwoHanded(Quaternion gun, Vector3 barrelDir, Transform frame)
+        {
+            if (!physicsWeight || VRGlobals.firearmController == null)
+                return gun;
+            Quaternion frameRotation = frame != null ? frame.rotation : Quaternion.identity;
+            Quaternion toLocal = Quaternion.Inverse(frameRotation);
+            Vector3 bore = (toLocal * barrelDir).normalized;
+            Vector3 down = toLocal * Vector3.down;
+            HeldGun(barrelDir, out float mass, out _, out _, out float centreAhead);
+            Quaternion sag = Sag(bore, down, WeightTorque(bore, down, mass, centreAhead), twoHanded: true, out _);
+            localOrientation = Normalized(toLocal * gun);
+            lastSag = sag;
+            lastLocalTarget = Quaternion.Inverse(sag) * localOrientation;
+            lastWorldOutput = gun;
+            return frameRotation * lastLocalTarget;
+        }
+
+        // The off hand leaves the gun: the aim is the gun hand's own from here, with the one-handed sag already in it (building the sag up
+        // from there would sink the muzzle after the hand-over). The gun keeps its momentum and how far it was behind the old aim.
+        // Returns where that has the gun now.
+        public Quaternion LeaveOneHanded(Quaternion gun, Quaternion newTarget, Vector3 barrelDir, Transform frame)
+        {
+            if (!physicsWeight || !havePhysicsState || VRGlobals.firearmController == null)
+                return newTarget;
+            Quaternion frameRotation = frame != null ? frame.rotation : Quaternion.identity;
+            Quaternion toLocal = Quaternion.Inverse(frameRotation);
+            Quaternion behind = toLocal * gun * Quaternion.Inverse(lastSag * lastLocalTarget);
+            Vector3 bore = (toLocal * barrelDir).normalized;
+            Vector3 down = toLocal * Vector3.down;
+            HeldGun(barrelDir, out float mass, out _, out _, out float centreAhead);
+            lastSag = Sag(bore, down, WeightTorque(bore, down, mass, centreAhead), twoHanded: false, out _);
+            lastLocalTarget = toLocal * newTarget;
+            localOrientation = Normalized(behind * lastSag * lastLocalTarget);
             lastWorldOutput = frameRotation * localOrientation;
             return lastWorldOutput;
         }
