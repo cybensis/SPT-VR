@@ -417,14 +417,38 @@ namespace TarkovVR.Patches.Visuals
 
             if (__instance._opticLensRenderer != null)
             {
-                RenderSightComponents(__instance);
-                commandBuffer.SetRenderTarget(__instance._resampledColorTargetHDR[0], __instance._resampledDepthTarget);
-                commandBuffer.DrawRenderer(__instance._opticLensRenderer, __instance._opticLensMaterial);
+                DrawLens(__instance, __instance._resampledColorTargetHDR[0]);
+                DrawSkippedEyeLens(__instance);
             }
 
             commandBuffer.DisableShaderKeyword(SSAAPropagator.KWRD_NON_JITTERED);
             commandBuffer.DisableShaderKeyword(SSAAPropagator.KWRD_TAA);
             commandBuffer.EndSample("OutputOptic");
+        }
+
+        // The lens, behind whatever of the sight and the gun is in front of it
+        private static void DrawLens(SSAAPropagator __instance, RenderTexture target)
+        {
+            RenderSightComponents(__instance);
+            __instance._cmdBuf.SetRenderTarget(target, __instance._resampledDepthTarget);
+            __instance._cmdBuf.DrawRenderer(__instance._opticLensRenderer, __instance._opticLensMaterial);
+        }
+
+        // Alternate eyes: the lens as the eye left out of this frame sees it, into a texture of its own (ScopeLensReplay)
+        private static void DrawSkippedEyeLens(SSAAPropagator __instance)
+        {
+            if (!TarkovVR.Source.Graphics.AlternateEyes.SkippedEyeLensView(__instance._camera, out Matrix4x4 skippedView, out Matrix4x4 skippedProjection,
+                    out Matrix4x4 drawnView, out Matrix4x4 drawnProjection))
+                return;
+            RenderTexture lens = TarkovVR.Source.Graphics.ScopeLensReplay.Begin(__instance);
+            if (lens == null)
+                return;
+            CommandBuffer commandBuffer = __instance._cmdBuf;
+            commandBuffer.SetRenderTarget(lens, __instance._resampledDepthTarget);
+            commandBuffer.ClearRenderTarget(true, true, Color.clear);
+            TarkovVR.Source.Graphics.ScopeLensReplay.SetView(commandBuffer, skippedView, skippedProjection);
+            DrawLens(__instance, lens);
+            TarkovVR.Source.Graphics.ScopeLensReplay.SetView(commandBuffer, drawnView, drawnProjection);
         }
 
         private static void RenderSightComponents(SSAAPropagator __instance)
@@ -492,6 +516,7 @@ namespace TarkovVR.Patches.Visuals
                     __instance._resampledColorTargetHDR[1],
                     __instance._nightVisionMaterial
                 );
+                TarkovVR.Source.Graphics.ScopeLensReplay.NightVision(__instance._cmdBuf, __instance);
                 __instance._cmdBuf.DisableShaderKeyword(SSAAPropagator.KWRD_NIGHTVISION_NOISE);
                 __instance._currentDestinationHDR = 1;
             }

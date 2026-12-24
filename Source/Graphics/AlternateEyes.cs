@@ -94,6 +94,9 @@ namespace TarkovVR.Source.Graphics
         public static float objectMotionMaxDepth = 300f;
         [Tunable("Alternate eyes", TunableKind.Switch, "A scope's lens counts as a surface on the gun in the depth the skipped eye is made from (Tarkov draws the lens over the finished picture: the depth there is whatever is behind it). Cross-eye also keeps each eye's own lens picture. Off = the lens moves like what is behind it")]
         public static bool scopeLensInDepth = true;
+        [Tunable("Alternate eyes", TunableKind.Switch, "The scope's lens is drawn anew for the skipped eye every frame, where the gun is now. Off = it comes from that eye's last picture: "
+            + "the view in the scope smears as you lean or turn")]
+        public static bool scopeLensFresh = true;
         [Tunable("Alternate eyes", TunableKind.Switch, "Cross-eye: where the skipped eye's own last picture has something nearer that the drawn eye can't see (a scope's eyepiece in front of the other eye, the far side of a near thing), it comes from there. Off = the drawn eye's picture wins wherever it lands")]
         public static bool crossKeepHidden = true;
         [Tunable("Alternate eyes", TunableKind.Switch, "Cross-eye: something in the skipped eye's last picture that the drawn eye now sees straight past has moved since, so it isn't used (no thin copy of a moving edge); the background next to it fills in. Off = used anyway")]
@@ -110,7 +113,7 @@ namespace TarkovVR.Source.Graphics
         public static bool hybridTrimPartEdges = true;
         [Tunable("Alternate eyes", TunableKind.Switch, "Cross-eye / hybrid: each pixel of your gun, hands and body is moved across by the depth exactly under it. Off = by the depth of the texel it sits in (one shift per ~2x2 pixels: along a gun pointing away from you the picture steps at every texel border, fine detail like rail edges and handguard slots looks jagged and shimmers)")]
         public static bool exactPartShift = true;
-        [Tunable("Alternate eyes", TunableKind.Switch, "With an eye skipped, the upscaler's history for that eye is 2 frames old, but the motion vectors carry a moving thing's own movement (your gun and hands, other players) for only one frame: the upscaler lines them up a frame short and they break up or smear. On = their own movement stretched to the eye's last drawing for the upscaler (steady movement assumed; your own parts take the rig's real move, only your hands' movement is stretched). FSR3 / FSR4 Bridge, not DLSS")]
+        [Tunable("Alternate eyes", TunableKind.Switch, "With an eye skipped, the upscaler's history for that eye is 2 frames old, but the motion vectors carry a moving thing's own movement (your gun and hands, other players) for only one frame: the upscaler lines them up a frame short and they break up or smear. On = their own movement stretched to the eye's last drawing for the upscaler (steady movement assumed; your own parts take the rig's real move, only your hands' movement is stretched)")]
         public static bool upscalerVectorsSpanLastDrawing = true;
         [Tunable("Alternate eyes", TunableKind.Log, "Every few seconds while alternating, both eyes are drawn for one frame and the right eye's last picture, warped to now as a skipped frame would be, is compared with the right eye as drawn: how many pixels off the warp is goes in the [AltEye] line. Costs a dropped frame each time")]
         public static bool warpCheck = false;
@@ -118,7 +121,7 @@ namespace TarkovVR.Source.Graphics
         public static float warpCheckSeconds = 2f;
 
         private const string DrawShaderName = "Hidden/SPTVR/AltEyeDraw";
-        private const int PassOwnParts = 0, PassDraw = 1, PassCrossEye = 2, PassDepthCopy = 3, PassOwnPartsEarly = 4;
+        private const int PassOwnParts = 0, PassDraw = 1, PassCrossEye = 2, PassDepthCopy = 3, PassOwnPartsEarly = 4, PassScopeLens = 5;
         private const int GatherCells = 16;
         private static readonly int CameraDepthId = Shader.PropertyToID("_CameraDepthTexture");
         private static readonly int CameraMotionId = Shader.PropertyToID("_CameraMotionVectorsTexture");
@@ -186,6 +189,8 @@ namespace TarkovVR.Source.Graphics
         private static readonly int CrossOptionsId = Shader.PropertyToID("_SptvrAeCrossOptions");
         private static readonly int LensId = Shader.PropertyToID("_SptvrAeLens");
         private static readonly int LensInId = Shader.PropertyToID("_SptvrAeLensIn");
+        private static readonly int LensPictureId = Shader.PropertyToID("_SptvrAeLensPicture");
+        private static readonly int LensCoverageId = Shader.PropertyToID("_SptvrAeLensCoverage");
         private static readonly int DrawnDepthId = Shader.PropertyToID("_SptvrAeDrawnDepth");
         private static readonly int TrimId = Shader.PropertyToID("_SptvrAeTrim");
         private static readonly int TargetToDrawnId = Shader.PropertyToID("_SptvrAeTargetToDrawn");
@@ -257,7 +262,7 @@ namespace TarkovVR.Source.Graphics
         private int rigThisFrameIndex = -1, rigLastFrameIndex = -1;
         private ComputeShader compute;
         private Material material;
-        private MaterialPropertyBlock drawProperties;
+        private MaterialPropertyBlock drawProperties, lensProperties;
         private bool loadTried, faulted;
         private int kernelCapture, kernelClear, kernelScatterDepth, kernelScatterShift, kernelFill, kernelGather, kernelObjectMotion, kernelBlockMatch = -1;
         private RenderTexture checkImage, checkDrawn;
@@ -286,7 +291,8 @@ namespace TarkovVR.Source.Graphics
         private RenderTexture depthBeforeGlass;
         private ComputeBuffer objectCount;                     // surfaces, moved by the drawn eye's vectors, by its own, moving, total move (0.1 mm)
         // The upscaler's motion vectors with things' own movement stretched to the eye's last drawing (FixMotionSpan), handed to it
-        // for one upscale through the _CameraMotionVectorsTexture global (FSR4 Bridge reads it) and UpscalerMotion (SPT-VR's FSR3)
+        // for one upscale through the _CameraMotionVectorsTexture global (FSR4 Bridge and Tarkov's DLSS copy shader
+        // EFT/CopyDLSSSources read it) and UpscalerMotion (SPT-VR's FSR2 / FSR3)
         private int kernelFixMotion = -1;
         private RenderTexture motionFixed;
         private CommandBuffer motionCommands;
@@ -560,6 +566,7 @@ namespace TarkovVR.Source.Graphics
             haveEyeOffset = false;
             DetachDepthBeforeGlass();
             RestoreCameraMotion();
+            ScopeLensReplay.End();
         }
 
         // Each render of the camera copies its depth texture at BeforeImageEffectsOpaque: complete there, and see-through glass drawn
@@ -621,7 +628,30 @@ namespace TarkovVR.Source.Graphics
             {
                 self.Fault(exception);
             }
+            ScopeLensReplay.End();
         }
+
+        // While the headset camera is rendered: the view and projection of the eye left out of this frame, and the drawn eye's, to draw
+        // the scope's lens for it (ScopeLensReplay). false = nothing to draw it for
+        internal static bool SkippedEyeLensView(Camera camera, out Matrix4x4 skippedView, out Matrix4x4 skippedProjection, out Matrix4x4 drawnView, out Matrix4x4 drawnProjection)
+        {
+            skippedView = skippedProjection = drawnView = drawnProjection = Matrix4x4.identity;
+            AlternateEyes self = instance;
+            if (!scopeLensFresh || !Skipping || self == null || self.faulted || self.bothThisFrame || self.decidedFrame != Time.frameCount || !self.haveEyeOffset
+                || self.material == null || self.material.passCount <= PassScopeLens
+                || !OneEyeOf(camera, out Camera.StereoscopicEye drawnEye) || self.eyeThisFrame != (int)drawnEye)
+                return false;
+            EyeCapture skipped = self.eyes[1 - (int)drawnEye];
+            if (!skipped.valid)
+                return false;
+            drawnView = camera.GetStereoViewMatrix(drawnEye);
+            drawnProjection = camera.GetStereoProjectionMatrix(drawnEye);
+            skippedView = self.FromDrawnToSkipped((int)drawnEye) * drawnView;
+            skippedProjection = skipped.projection;
+            return true;
+        }
+
+        private Matrix4x4 FromDrawnToSkipped(int drawnEye) => drawnEye == 0 ? leftToRight : leftToRight.inverse;
 
         // Right before the game camera's upscale (SSAAImpl.RenderImage prefix): with an eye skipped, the upscaler gets this eye's
         // vectors with things' own movement stretched to the eye's last drawing (its history's age)
@@ -657,7 +687,7 @@ namespace TarkovVR.Source.Graphics
                 upscalerCamera = camera;
                 upscaler = camera.GetComponent<SSAAImpl>();
             }
-            if (upscaler == null || !(upscaler.EnableFSR3 || upscaler.EnableFSR2))
+            if (upscaler == null || !(upscaler.EnableFSR3 || upscaler.EnableFSR2 || (upscaler.EnableDLSS && !upscaler._failedToInitializeDLSS)))
                 return;
             int eye = OneEyeOf(camera, out Camera.StereoscopicEye oneEye) ? (int)oneEye
                 : camera.stereoActiveEye == Camera.MonoOrStereoscopicEye.Right ? 1 : 0;
@@ -933,7 +963,7 @@ namespace TarkovVR.Source.Graphics
             if (target == null && eyeImage == EyeImage(drawnEye))
                 return "both eyes share one eye image";
 
-            Matrix4x4 drawnToSkipped = drawnEye == 0 ? leftToRight : leftToRight.inverse;
+            Matrix4x4 drawnToSkipped = FromDrawnToSkipped(drawnEye);
             Matrix4x4 targetView = drawnToSkipped * drawnView;
             Matrix4x4 sourceToWorld = old.view.inverse;
             Matrix4x4 worldMove = targetView * sourceToWorld;
@@ -1058,6 +1088,18 @@ namespace TarkovVR.Source.Graphics
             // Still inside the camera's render: its viewport (rect = the upscaler's render share, 2/3 of the eye image) would clip the draw
             commands.SetViewport(new Rect(0, 0, eyeImage.width, eyeImage.height));
             commands.DrawProcedural(Matrix4x4.identity, material, cross ? PassCrossEye : PassDraw, MeshTopology.Triangles, 3, 1, properties);
+            // The scope's lens as this eye sees it now, over its last picture's
+            if (target == null && ScopeLensReplay.Finished(out RenderTexture lensPicture, out RenderTexture lensCoverage))
+            {
+                if (lensProperties == null)
+                    lensProperties = new MaterialPropertyBlock();
+                lensProperties.Clear();
+                lensProperties.SetTexture(LensPictureId, lensPicture);
+                lensProperties.SetTexture(LensCoverageId, lensCoverage);
+                lensProperties.SetVector(OutId, new Vector4(eyeImage.width, eyeImage.height, eyeImageTopRowFirst ? 1f : 0f, 0f));
+                lensProperties.SetVector(DebugId, new Vector4(showGaps ? 1f : 0f, 0f, 0f, 0f));
+                commands.DrawProcedural(Matrix4x4.identity, material, PassScopeLens, MeshTopology.Triangles, 3, 1, lensProperties);
+            }
             return null;
         }
 
@@ -1519,6 +1561,7 @@ namespace TarkovVR.Source.Graphics
             objectReads = 0;
             Array.Clear(crossTotals, 0, crossTotals.Length);
             crossReads = eyeRenders = lensRenders = 0;
+            ScopeLensReplay.ClearCounts();
             upscalesFixed = upscalesSeen = upscalesByRig = 0;
             ClearCheckReport();
             reportAt = Time.unscaledTime + reportSeconds;
@@ -1563,6 +1606,8 @@ namespace TarkovVR.Source.Graphics
             }
             if (lensRenders > 0)
                 line.Append($"; scope lens in the depth in {lensRenders} of {eyeRenders} eye renders");
+            if (ScopeLensReplay.Frames > 0)
+                line.Append($"; drawn fresh in the skipped eye in {ScopeLensReplay.Frames} frames, {(float)ScopeLensReplay.Replayed / ScopeLensReplay.Frames:0.0} effect copies each");
             if (upscalerVectorsSpanLastDrawing)
                 line.Append(kernelFixMotion < 0 ? "; upscaler vectors: the bundle has no kernel" : $"; upscaler vectors stretched to the eye's last drawing in {upscalesFixed} of {upscalesSeen} upscales (your own parts by the rig's move in {upscalesByRig})");
             if (exactPartShift && CrossMode)
@@ -1823,6 +1868,8 @@ namespace TarkovVR.Source.Graphics
                 if (kernelFixMotion < 0)
                     Plugin.MyLog.LogWarning("[AltEye] the alteye bundle is older than the upscaler vector fix - upscalerVectorsSpanLastDrawing does nothing");
                 crossPassAvailable = material.passCount > PassCrossEye && kernelCrossChoose >= 0;
+                if (material.passCount <= PassScopeLens)
+                    Plugin.MyLog.LogWarning("[AltEye] the alteye bundle is older than the fresh scope lens - the lens in the skipped eye is its last picture's");
                 if (!crossPassAvailable)
                     Plugin.MyLog.LogWarning("[AltEye] the alteye bundle is older than cross-eye - that mode draws as alternating");
                 bundle.Unload(false);
