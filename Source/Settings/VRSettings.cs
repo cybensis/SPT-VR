@@ -61,6 +61,7 @@ namespace TarkovVR.Source.Settings
             public float variableZoomSensitivity { get; set; }
             public bool scopeAimSmoothing { get; set; }
             public float aimSteadyStrength { get; set; }
+            public float holdBreathShare { get; set; }
             public bool enableSharpen { get; set; }
             public float rightHandVerticalAngle { get; set; }
             public float rightHandHorizontalAngle { get; set; }
@@ -146,6 +147,7 @@ namespace TarkovVR.Source.Settings
                 variableZoomSensitivity = 0.5f;
                 scopeSmoothingSensitivity = 5;
                 aimSteadyStrength = 1f;
+                holdBreathShare = 0.5f;
                 rightHandVerticalAngle = 50;
                 rightHandHorizontalAngle = 20; 
                 leftHandHorizontalAngle = 50;
@@ -433,10 +435,14 @@ namespace TarkovVR.Source.Settings
             AddSlider(weapons, "Weapon Smoothing Amount (Lower = Smoother)", 0f, 50f, () => settings.smoothingSensitivity,
                 (v) => settings.smoothingSensitivity = v, (v) => Remap(v, 0f, 50f, 0f, 10f).ToString("0"), shownWhen: () => settings.weaponAimSmoothing);
             AddToggle(weapons, "Aim Steadying", settings.scopeAimSmoothing, ToggleScopeSmoothingSensitivity,
-                tooltip: "While aiming down sights, smooths out hand shake while your hand is nearly still but not while it moves. Stronger the more the scope zooms, and much stronger while you hold your breath (it fades as your lungs run out)");
+                tooltip: "While aiming down sights, smooths out hand shake while your hand is nearly still but not while it moves. Stronger the more the scope zooms. While you hold your breath, small hand movements also turn the gun less (this fades as your lungs run out)");
             AddSlider(weapons, "Aim Steadying Strength", 0f, 2f, () => settings.aimSteadyStrength,
                 (v) => settings.aimSteadyStrength = v, (v) => Remap(v, 0f, 2f, 0f, 10f).ToString("0"),
                 shownWhen: () => settings.scopeAimSmoothing && AimSteady.enabled);
+            AddSlider(weapons, "Hold Breath Sensitivity", 0.2f, 1f, () => settings.holdBreathShare,
+                (v) => settings.holdBreathShare = v, (v) => (v * 100f).ToString("0") + "%",
+                shownWhen: () => settings.scopeAimSmoothing && AimSteady.enabled && AimSteady.breathScaling,
+                tooltip: "While you hold your breath, how much of a small, slow hand movement the gun follows. Less through a zoomed scope; quick movements are always 1:1. 100% = the gun follows your hand fully");
             AddSlider(weapons, "Hold Breath Sensitivity", 0f, 20f, () => settings.scopeSmoothingSensitivity,
                 (v) => settings.scopeSmoothingSensitivity = v, (v) => Remap(v, 0f, 20f, 0f, 10f).ToString("0"),
                 shownWhen: () => settings.scopeAimSmoothing && !AimSteady.enabled);
@@ -826,6 +832,10 @@ namespace TarkovVR.Source.Settings
         public static float GetAimSteadyStrength()
         {
             return settings.scopeAimSmoothing ? Mathf.Max(settings.aimSteadyStrength, 0f) : 0f;
+        }
+        public static float GetHoldBreathShare()
+        {
+            return Mathf.Clamp(settings.holdBreathShare, 0.05f, 1f);
         }
         public static float GetVariableZoomSensitivity()
         {

@@ -10,9 +10,11 @@ namespace TarkovVR.Source.Player.VRManager
     // doesn't count as hand motion). Its cutoff rises with how fast the hand turns: a nearly still hand (the shake and tracking noise a
     // scope magnifies) is smoothed hard, while a deliberate move passes through (at most 1 / (2 pi speedResponse) deg of lag as seen in
     // the sight). Only active while aiming down sights; the still cutoff drops with the sight's magnification.
-    // Holding breath smooths much more heavily, fading out as the lungs run out; out of breath, the normal steadying is weaker.
-    // While holding breath the filter also carries the hand's steady turn (its turn rate low-passed again, limited to what the hand still
-    // does), so a pan after a moving target is steadied like a still hand, without lag; only turning away from that steady turn opens it.
+    // Holding breath scales the hand down instead (breathScaling): a slow turn of the hand turns the gun only part as far, a fast one 1:1,
+    // under a light smoothing. Heavy smoothing there only adds delay: the eye corrects late and the aim wanders more.
+    // It fades out as the lungs run out; out of breath, the normal steadying is weaker.
+    // breathScaling off = heavier smoothing while holding breath, which carries the hand's steady turn (its turn rate low-passed again,
+    // limited to what the hand still does), so a pan after a moving target is steadied like a still hand.
     public static class AimSteady
     {
         [Tunable("Sling, stock & weight", TunableKind.Switch, "Aim Steadying (VR > Weapons): through sights, hand shake is smoothed while your hand is nearly still, not "
@@ -30,9 +32,32 @@ namespace TarkovVR.Source.Player.VRManager
         [Tunable("Sling, stock & weight", TunableKind.Tune, "How smoothed the hand's turn rate is before it opens the filter. Lower = shake opens it less, a real move a "
             + "little later.", Unit = "Hz")]
         public static float speedCutoff = 1f;           // Hz the turn rate is smoothed at before it opens the filter (lower = shake opens it less, a move later)
-        [Tunable("Sling, stock & weight", TunableKind.Tune, "Holding breath: x the still smoothing cutoff. Lower = steadier while holding breath.")]
+        [Tunable("Sling, stock & weight", TunableKind.Switch, "Holding breath, small slow hand movements turn the gun only part as far (Hold Breath Sensitivity in VR > "
+            + "Weapons), fast ones 1:1. Off: heavier smoothing while holding breath instead.")]
+        public static bool breathScaling = true;
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "Holding breath: how much less sensitive each doubling of the zoom makes it. 0 = the same at every zoom.")]
+        public static float breathZoomScaling = 0.25f;
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "Holding breath: the least of your hand's movement the gun ever follows (a high zoom).")]
+        public static float minSensitivity = 0.2f;
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "Holding breath: hand speed where the gun starts to follow your hand fully. Lower = quick moves "
+            + "feel more direct, but it takes less to lose the steadiness.", Unit = "°/s")]
+        public static float swingFrom = 6f;
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "Holding breath: hand speed from which the gun follows your hand 1:1.", Unit = "°/s")]
+        public static float swingTo = 15f;
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "Holding breath: speed of a steady pan (following a runner) where the gun starts to keep up 1:1.", Unit = "°/s")]
+        public static float panFrom = 4f;
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "Holding breath: speed of a steady pan from which the gun keeps up 1:1.", Unit = "°/s")]
+        public static float panTo = 12f;
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "Holding breath: the furthest the gun may point away from where your hand points.", Unit = "°")]
+        public static float maxOffHand = 8f;
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "How quickly the gun comes back onto your hand after you let your breath go.", Unit = "s")]
+        public static float releaseTime = 0.15f;
+        private const float catchUpDegrees = 10f;      // deg of fast turning that brings the gun ~2/3 of the way back onto the hand
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "Holding breath: the light smoothing left on top. Lower = less tremor, but the aim answers later.", Unit = "Hz")]
+        public static float breathCutoff = 4f;
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "Without the breath scaling, holding breath: x the still smoothing cutoff. Lower = steadier while holding breath.")]
         public static float breathStillScale = 0.25f;   // x the still cutoff while holding breath
-        [Tunable("Sling, stock & weight", TunableKind.Tune, "Holding breath: x how quickly it gets out of the way. Lower = steadier, more lag if you move while holding "
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "Without the breath scaling, holding breath: x how quickly it gets out of the way. Lower = steadier, more lag if you move while holding "
             + "breath.")]
         public static float breathSpeedScale = 0.25f;   // x the speed response while holding breath (lags a move more)
         [Tunable("Sling, stock & weight", TunableKind.Switch, "Holding breath, the steadying follows your hand's steady turn: tracking a moving target is steadied like a "
@@ -55,25 +80,24 @@ namespace TarkovVR.Source.Player.VRManager
             + "sight and how far the steadied aim is off it.", Suggested = true)]
         public static bool debugLog = false;            // logs a line a second: magnification, breath, the cutoffs, the hand's turn rate
 
-        private static Quaternion filtered = Quaternion.identity;   // in the rig frame
-        private static Quaternion lastRaw = Quaternion.identity;
-        private static Vector3 turnRate;                            // rad/s, smoothed, in the frame's axes
-        private static Vector3 steadyTurn;                          // rad/s, turnRate low-passed again
-        private static Vector3 offHand;                             // rad, the gun off the hand, smoothed like the turn rate
-        private static float lastTime = -10f;
-        // The state at the start of this frame: a second call in the same frame (a newer pose) redoes the frame from it
+        private struct State
+        {
+            public Quaternion filtered;     // in the rig frame
+            public Quaternion lastRaw;
+            public Vector3 turnRate;        // rad/s, smoothed, in the frame's axes
+            public Vector3 steadyTurn;      // rad/s, turnRate low-passed again
+            public Vector3 offTarget;       // rad, the gun off what it is smoothed toward, smoothed like the turn rate
+            public Vector3 heldBack;        // rad, the part of the hand's turn the scaling has kept from the gun
+            public float aimWeight;
+            public float breathWeight;
+        }
+
+        private static State state = new State { filtered = Quaternion.identity, lastRaw = Quaternion.identity };
+        private static State frameStart = state;    // a second call in the same frame (a newer pose) redoes the frame from it
         private static int stateFrame = -1;
-        private static Quaternion frameStartFiltered = Quaternion.identity;
-        private static Quaternion frameStartRaw = Quaternion.identity;
-        private static Vector3 frameStartTurnRate;
-        private static Vector3 frameStartSteadyTurn;
-        private static Vector3 frameStartOffHand;
-        private static float frameStartAim;
-        private static float frameStartBreath;
+        private static float lastTime = -10f;
         private static float frameDeltaTime;
         private static bool frameStartsOver;
-        private static float aimWeight;
-        private static float breathWeight;
         private static float nextLog;
 
         public static bool Active => enabled && VRSettings.SmoothScopeAim() && VRSettings.GetAimSteadyStrength() > 0f;
@@ -86,83 +110,116 @@ namespace TarkovVR.Source.Player.VRManager
             if (Time.frameCount != stateFrame)
             {
                 stateFrame = Time.frameCount;
-                frameStartFiltered = filtered;
-                frameStartRaw = lastRaw;
-                frameStartTurnRate = turnRate;
-                frameStartSteadyTurn = steadyTurn;
-                frameStartOffHand = offHand;
-                frameStartAim = aimWeight;
-                frameStartBreath = breathWeight;
+                frameStart = state;
                 frameDeltaTime = Mathf.Clamp(dt, 1e-4f, 0.05f);
                 frameStartsOver = Time.time - lastTime > 0.25f;   // a gap (no gun, a menu): start over
                 lastTime = Time.time;
             }
-            filtered = frameStartFiltered;
-            lastRaw = frameStartRaw;
-            turnRate = frameStartTurnRate;
-            steadyTurn = frameStartSteadyTurn;
-            offHand = frameStartOffHand;
-            aimWeight = frameStartAim;
-            breathWeight = frameStartBreath;
+            state = frameStart;
             dt = frameDeltaTime;
-            if (frameStartsOver || Quaternion.Angle(raw, lastRaw) >= 30f)
-            {
-                filtered = raw;
-                lastRaw = raw;
-                turnRate = Vector3.zero;
-                steadyTurn = Vector3.zero;
-                offHand = Vector3.zero;
-                aimWeight = 0f;
-                breathWeight = 0f;
-            }
+            if (frameStartsOver || Quaternion.Angle(raw, state.lastRaw) >= 30f)
+                state = new State { filtered = raw, lastRaw = raw };
 
             EFT.Player.FirearmController firearmController = VRGlobals.firearmController;
             bool aiming = Active && firearmController != null && firearmController.IsAiming;
             float ease = 1f - Mathf.Exp(-dt / Mathf.Max(easeTime, 1e-3f));
-            aimWeight = Mathf.Lerp(aimWeight, aiming ? 1f : 0f, ease);
+            state.aimWeight = Mathf.Lerp(state.aimWeight, aiming ? 1f : 0f, ease);
             Lungs(out bool holdingBreath, out float lungs, out bool exhausted);
             float breathTarget = aiming && holdingBreath ? Mathf.Clamp01(lungs / Mathf.Max(breathFadeBelow, 1e-3f)) : 0f;
-            breathWeight = Mathf.Lerp(breathWeight, breathTarget, ease);
+            state.breathWeight = Mathf.Lerp(state.breathWeight, breathTarget, ease);
 
-            Vector3 turnNow = RotationVector(raw * Quaternion.Inverse(lastRaw)) / dt;
-            lastRaw = raw;
-            turnRate = Vector3.Lerp(turnRate, turnNow, Alpha(speedCutoff, dt));
-            steadyTurn = Vector3.Lerp(steadyTurn, turnRate, Alpha(steadyTurnCutoff, dt));
-            offHand = Vector3.Lerp(offHand, RotationVector(raw * Quaternion.Inverse(filtered)), Alpha(speedCutoff, dt));
+            Vector3 turn = RotationVector(raw * Quaternion.Inverse(state.lastRaw));
+            state.lastRaw = raw;
+            state.turnRate = Vector3.Lerp(state.turnRate, turn / dt, Alpha(speedCutoff, dt));
+            state.steadyTurn = Vector3.Lerp(state.steadyTurn, state.turnRate, Alpha(steadyTurnCutoff, dt));
 
-            if (aimWeight < 1e-3f)
+            if (state.aimWeight < 1e-3f)
             {
-                filtered = raw;
+                state.filtered = raw;
+                state.heldBack = Vector3.zero;
                 return target;
             }
             // The steady turn, limited to the part of it the hand is still doing, so a stop or reversal drops it as quickly as the hand does
             Vector3 carried = Vector3.zero;
-            float steadySpeed = steadyTurn.magnitude;
+            float steadySpeed = state.steadyTurn.magnitude;
             if (steadySpeed > 1e-6f)
             {
-                Vector3 steadyAxis = steadyTurn / steadySpeed;
-                carried = steadyAxis * Mathf.Clamp(Vector3.Dot(turnRate, steadyAxis), 0f, steadySpeed) * breathWeight * Mathf.Clamp01(breathFollowTurn);
+                Vector3 steadyAxis = state.steadyTurn / steadySpeed;
+                carried = steadyAxis * Mathf.Clamp(Vector3.Dot(state.turnRate, steadyAxis), 0f, steadySpeed) * state.breathWeight * Mathf.Clamp01(breathFollowTurn);
             }
             float magnification = aiming ? Magnification() : 1f;
-            float strength = VRSettings.GetAimSteadyStrength() * aimWeight * (exhausted && !holdingBreath ? exhaustedStrength : 1f);
-            float still = Mathf.Max(stillCutoff / magnification * Mathf.Lerp(1f, breathStillScale, breathWeight), minCutoff);
-            float response = speedResponse * Mathf.Lerp(1f, breathSpeedScale, breathWeight);
-            float apparentSpeed = (turnRate - carried).magnitude * Mathf.Rad2Deg * magnification;
-            float apparentOff = offHand.magnitude * Mathf.Rad2Deg * magnification;
-            float cutoff = (still + response * apparentSpeed + breathErrorResponse * breathWeight * Mathf.Clamp01(breathFollowTurn) * apparentOff) / Mathf.Max(strength, 1e-3f);
-            float carriedDegrees = carried.magnitude * Mathf.Rad2Deg * dt;
-            if (carriedDegrees > 1e-6f)
-                filtered = Quaternion.AngleAxis(carriedDegrees, carried.normalized) * filtered;
-            filtered = Quaternion.Slerp(filtered, raw, Alpha(cutoff, dt));
+            Quaternion aim = raw;
+            if (breathScaling)
+            {
+                aim = ScaleHandTurn(raw, turn, carried, magnification, dt);
+                carried = Vector3.zero;
+            }
+            else
+                state.heldBack = Vector3.zero;
+
+            state.offTarget = Vector3.Lerp(state.offTarget, RotationVector(aim * Quaternion.Inverse(state.filtered)), Alpha(speedCutoff, dt));
+            float strength = VRSettings.GetAimSteadyStrength() * state.aimWeight * (exhausted && !holdingBreath ? exhaustedStrength : 1f);
+            float heavierWithBreath = breathScaling ? 0f : state.breathWeight;
+            float still = Mathf.Max(stillCutoff / magnification * Mathf.Lerp(1f, breathStillScale, heavierWithBreath), minCutoff);
+            float response = speedResponse * Mathf.Lerp(1f, breathSpeedScale, heavierWithBreath);
+            float apparentSpeed = (state.turnRate - carried).magnitude * Mathf.Rad2Deg * magnification;
+            float apparentOff = state.offTarget.magnitude * Mathf.Rad2Deg * magnification;
+            float cutoff = still + response * apparentSpeed;
+            if (breathScaling)
+                cutoff = Mathf.Lerp(cutoff, breathCutoff + breathErrorResponse * apparentOff, state.breathWeight);
+            else
+                cutoff += breathErrorResponse * state.breathWeight * Mathf.Clamp01(breathFollowTurn) * apparentOff;
+            cutoff /= Mathf.Max(strength, 1e-3f);
+            state.filtered = Rotated(state.filtered, carried * dt);
+            state.filtered = Quaternion.Slerp(state.filtered, aim, Alpha(cutoff, dt));
 
             if (debugLog && Time.time >= nextLog)
             {
                 nextLog = Time.time + 1f;
-                Plugin.MyLog.LogInfo($"[AimSteady] {magnification:0.0}x, breath {breathWeight:0.00} (lungs {lungs:0.00}{(exhausted ? ", out of breath" : "")}), strength {strength:0.00},"
-                    + $" still {still:0.00} Hz, following {carried.magnitude * Mathf.Rad2Deg * magnification:0.0} deg/s, turning {apparentSpeed:0.0} deg/s off it in the sight -> {cutoff:0.00} Hz,"
-                    + $" {Quaternion.Angle(filtered, raw):0.00} deg off the hand");
+                Plugin.MyLog.LogInfo($"[AimSteady] {magnification:0.0}x, breath {state.breathWeight:0.00} (lungs {lungs:0.00}{(exhausted ? ", out of breath" : "")}), strength {strength:0.00},"
+                    + (breathScaling ? $" hand x{Sensitivity(magnification):0.00}, hand turning {state.turnRate.magnitude * Mathf.Rad2Deg:0.0} deg/s,"
+                        : $" still {still:0.00} Hz, following {carried.magnitude * Mathf.Rad2Deg * magnification:0.0} deg/s, turning {apparentSpeed:0.0} deg/s off it in the sight,")
+                    + $" {cutoff:0.00} Hz, {Quaternion.Angle(state.filtered, raw):0.00} deg off the hand");
             }
-            return frameRotation * filtered;
+            return frameRotation * state.filtered;
+        }
+
+        // While holding breath the gun turns only part of what the hand does (PRISM, Frees & Kessler 2005); the rest is kept in heldBack.
+        // A fast turn and a sustained pan go 1:1, a fast turn also brings the gun back onto the hand, and so does letting the breath go.
+        private static Quaternion ScaleHandTurn(Quaternion raw, Vector3 turn, Vector3 carried, float magnification, float dt)
+        {
+            float swinging = Ramp(swingFrom, swingTo, state.turnRate.magnitude * Mathf.Rad2Deg);
+            float limit = Mathf.Max(maxOffHand, 0.1f) * Mathf.Deg2Rad;
+            float held = state.heldBack.magnitude;
+            float along = Vector3.Dot(turn, state.heldBack) / Mathf.Max(turn.magnitude * held, 1e-12f);
+            float outward = Mathf.Clamp01(along) * Ramp(0.5f * limit, limit, held);
+            float sensitivity = Mathf.Lerp(Mathf.Lerp(1f, Sensitivity(magnification), state.breathWeight), 1f, Mathf.Max(swinging, outward));
+            float panning = Ramp(panFrom, panTo, state.steadyTurn.magnitude * Mathf.Rad2Deg);
+
+            state.heldBack += (1f - sensitivity) * (turn - carried * panning * dt);
+            float backOntoHand = turn.magnitude * Mathf.Rad2Deg * swinging / catchUpDegrees + (1f - state.breathWeight) * dt / Mathf.Max(releaseTime, 1e-3f);
+            state.heldBack = Vector3.ClampMagnitude(state.heldBack * Mathf.Exp(-backOntoHand), limit);
+            return Rotated(raw, -state.heldBack);
+        }
+
+        // How much of a slow hand turn reaches the gun while holding breath: the menu's share through a 1x sight, less the higher the zoom
+        private static float Sensitivity(float magnification)
+        {
+            float doublings = Mathf.Log(Mathf.Max(magnification, 1f), 2f);
+            return Mathf.Max(Mathf.Pow(VRSettings.GetHoldBreathShare(), 1f + breathZoomScaling * doublings), minSensitivity);
+        }
+
+        // 0 below from, 1 above to, smooth between
+        private static float Ramp(float from, float to, float value)
+        {
+            float t = Mathf.InverseLerp(from, to, value);
+            return t * t * (3f - 2f * t);
+        }
+
+        private static Quaternion Rotated(Quaternion rotation, Vector3 by)
+        {
+            float degrees = by.magnitude * Mathf.Rad2Deg;
+            return degrees > 1e-6f ? Quaternion.AngleAxis(degrees, by / by.magnitude) * rotation : rotation;
         }
 
         private static float Alpha(float cutoff, float dt)
@@ -214,16 +271,18 @@ namespace TarkovVR.Source.Player.VRManager
             return Mathf.Clamp(zoom, 1f, Mathf.Max(maxMagnification, 1f));
         }
 
+        // Radians about the axis. Not ToAngleAxis: its acos(w) reads a turn under ~0.03 deg (a slow hand's whole frame) as none.
         private static Vector3 RotationVector(Quaternion rotation)
         {
-            if (rotation.w < 0f)
-                rotation = new Quaternion(-rotation.x, -rotation.y, -rotation.z, -rotation.w);
-            rotation.ToAngleAxis(out float degrees, out Vector3 axis);
-            if (degrees > 180f)
-                degrees -= 360f;
-            if (Mathf.Abs(degrees) < 1e-6f || float.IsInfinity(axis.x) || float.IsNaN(axis.x))
-                return Vector3.zero;
-            return axis.normalized * (degrees * Mathf.Deg2Rad);
+            Vector3 axis = new Vector3(rotation.x, rotation.y, rotation.z);
+            float w = rotation.w;
+            if (w < 0f)
+            {
+                axis = -axis;
+                w = -w;
+            }
+            float sine = axis.magnitude;
+            return sine < 1e-9f ? Vector3.zero : axis * (2f * Mathf.Atan2(sine, w) / sine);
         }
     }
 }
