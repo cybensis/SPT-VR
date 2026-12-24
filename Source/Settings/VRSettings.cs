@@ -69,6 +69,7 @@ namespace TarkovVR.Source.Settings
             public float leftHandVerticalAngle { get; set; }
             public float handPosOffset { get; set; }
             public bool weaponWeight { get; set; }
+            public float weaponWeightAmount { get; set; }
             public bool weaponInertia { get; set; }
             public bool walkEffector { get; set; }
             public bool hideArms { get; set; }
@@ -156,6 +157,7 @@ namespace TarkovVR.Source.Settings
 
                 enableSharpen = true;
                 weaponWeight = false;
+                weaponWeightAmount = 1f;
                 weaponInertia = false;
                 walkEffector = false;
                 hideArms = false;
@@ -451,6 +453,10 @@ namespace TarkovVR.Source.Settings
                 tooltip: "How fast the stick zooms a variable scope");
             AddToggle(weapons, "Weapon Weight", settings.weaponWeight, SetWeaponWeightOn,
                 tooltip: "Heavier guns swing and settle with their weight");
+            AddSlider(weapons, "Weapon Weight Amount", 0.5f, 2f, () => settings.weaponWeightAmount,
+                (v) => settings.weaponWeightAmount = v, (v) => (v * 100f).ToString("0") + "%",
+                shownWhen: () => settings.weaponWeight && WeaponWeightFeel.physicsWeight,
+                tooltip: "How heavy guns feel to swing, raise and stop. 100% = each gun's own weight with its attachments and magazine");
             AddToggle(weapons, "Virtual Gunstock (Shouldering)", settings.virtualStock, SetVirtualStockOn,
                 tooltip: "Bring a stocked gun to your shoulder to steady the aim");
             AddToggle(weapons, "Chest Sling", settings.chestSling, SetChestSlingOn,
@@ -853,6 +859,10 @@ namespace TarkovVR.Source.Settings
         private static void SetWeaponWeightOn(bool turnOn)
         {
             settings.weaponWeight = turnOn;
+        }
+        public static float GetWeaponWeightAmount()
+        {
+            return Mathf.Clamp(settings.weaponWeightAmount, 0.25f, 4f);
         }
         public static bool GetWeaponWeightOn()
         {

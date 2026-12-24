@@ -6,10 +6,12 @@ namespace TarkovVR.Source.Player.VRManager
     // Weapon weight, applied to rawRightHand's rotation only (the marker anchor keeps the gun in the hand; the position stays the hand's).
     // physicsWeight = true (default): the gun is a rigid body (its mass as a rod from the stock to the muzzle) held at the grip by a spring.
     // The spring is the gun hand's wristGripStiffness plus, two-handed, the support hand's supportGripStiffness at its distance, times the
-    // stock's bracing. Against the gun's inertia that sets how fast it follows (pistol ~10 Hz, rifle ~2 Hz one-handed, ~5 Hz two-handed).
+    // stock's bracing, about as stiff as a person's arm (measured at the hand: 50-205 N/m, Takagi et al. 2020). Against the gun's inertia
+    // that sets how fast it follows (pistol ~9 Hz, rifle ~1.3 Hz one-handed, ~2 Hz two-handed).
     // The hand's turn rate is fed forward, so the gun sits exactly on a still or steadily panning hand, and the weight only shows when the
-    // hand speeds up or slows down (the gun trails the start of a move and carries past its end). The weight also sags the muzzle against
-    // the spring. The arm's torque is capped (wristStrength, supportForce, brakeStrength, catchBoost). It runs in the rig's frame, so turning
+    // hand speeds up or slows down (the gun trails the start of a move and carries past its end). Moving the grip does the same through the
+    // gun's centre of mass ahead of it: the muzzle dips as the gun is raised and carries on up as it stops. The weight also sags the muzzle,
+    // against a stiffer hold of its own (the arm holds a steady weight up better than it follows a quick move). The arm's torque is capped (wristStrength, supportForce, brakeStrength, catchBoost). It runs in the rig's frame, so turning
     // or moving the rig isn't the hand moving. The lag is capped: a free simulation makes the gun look like it leaves the hand.
     // physicsWeight = false: a simpler spring.
     //  - The rotation is split into swing and twist about the barrel. Rolling the gun (twist) is light; swinging the muzzle carries the weight.
@@ -24,18 +26,32 @@ namespace TarkovVR.Source.Player.VRManager
         public static bool physicsWeight = true;
         // The hold's stiffness. Against the gun's inertia about the grip it sets how quickly the gun follows the hand speeding up and
         // slowing down; against the gun's weight it sets the sag.
-        [Tunable("Sling, stock & weight", TunableKind.Tune, "How stiffly the gun hand alone holds the gun. Lower = more one-handed sag and a looser, slower follow (an M4 "
-            + "at 30: ~8° of sag, ~2 Hz).", Unit = "N m/rad")]
-        public static float wristGripStiffness = 30f;     // N m/rad the gun hand alone (an M4 one-handed: ~8 deg of sag, ~2 Hz)
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "How stiffly the gun hand alone holds the gun as it moves. Lower = heavier one-handed: it trails and "
+            + "carries past more.", Unit = "N m/rad")]
+        public static float wristGripStiffness = 15f;     // N m/rad the gun hand alone (an M4 one-handed: ~1.3 Hz)
         [Tunable("Sling, stock & weight", TunableKind.Tune, "What the support hand adds two-handed, times how far apart your hands are squared. Lower = heavier, looser "
             + "two-handed.", Unit = "N/m")]
-        public static float supportGripStiffness = 1500f; // N/m the support hand, at its distance from the gun hand (x that distance squared)
+        public static float supportGripStiffness = 200f;  // N/m the support hand, at its distance from the gun hand (x that distance squared)
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "How much harder the hold gets as the gun falls behind your hand. Higher = heavy guns trail "
+            + "less far on a violent swing; 0 = the same all the way.")]
+        public static float tightenBehind = 2f;           // the stiffness x (1 + this x (lag / maxLagDegrees)^2)
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "Moving the gun without turning it (raising it, moving it sideways, stopping) swings the muzzle "
+            + "by its weight. 1 = as much as a real gun, 0 = off.")]
+        public static float moveInertia = 1f;
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "Hand speed below which moving the gun doesn't swing the muzzle, so aiming stays steady.", Unit = "m/s")]
+        public static float moveFrom = 0.15f;
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "Hand speed from which moving the gun swings the muzzle fully.", Unit = "m/s")]
+        public static float moveTo = 0.5f;
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "How well the gun hand alone holds the muzzle up. Lower = more one-handed sag (an M4 at 30: ~8°).", Unit = "N m/rad")]
+        public static float sagWristStiffness = 30f;
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "What the support hand adds to that, times how far apart your hands are squared. Lower = more two-handed sag.", Unit = "N/m")]
+        public static float sagSupportStiffness = 1500f;
         [Tunable("Sling, stock & weight", TunableKind.Tune, "The most the muzzle sags under the gun's weight.", Unit = "°")]
         public static float maxSag = 15f;                 // deg
         [Tunable("Sling, stock & weight", TunableKind.Tune, "1 = the gun settles on your hand without swinging back; lower = a heavy gun rocks a little after a stop.")]
         public static float holdDamping = 1f;             // 1 = it settles without swinging back; lower = a heavy gun rocks on a stop
         [Tunable("Sling, stock & weight", TunableKind.Tune, "The loosest any hold gets (an LMG one-handed).", Unit = "Hz")]
-        public static float minHoldFrequency = 1.5f;      // Hz: the softest the hold gets (an LMG one-handed)
+        public static float minHoldFrequency = 0.8f;      // Hz: the softest the hold gets (an LMG one-handed)
         [Tunable("Sling, stock & weight", TunableKind.Tune, "The stiffest any hold gets (a pistol, rolling a gun about its bore).", Unit = "Hz")]
         public static float maxHoldFrequency = 25f;       // Hz: the stiffest (a pistol; rolling any gun about its bore)
         [Tunable("Sling, stock & weight", TunableKind.Tune, "How hard the gun hand alone can turn the gun: past it a violent swing trails further. Lower = heavier "
@@ -84,6 +100,7 @@ namespace TarkovVR.Source.Player.VRManager
         [Tunable("Sling, stock & weight", TunableKind.Log, "A line per push-off and landing: the change in your vertical speed that moved the gun.", Suggested = true)]
         public static bool jumpDebugLog = false;      // a line per push-off / landing: the speed change and the dip it makes
         private const float GRAVITY = 9.81f;
+        private const float maxHandSpeed = 6f;        // m/s; faster is a tracking jump
 
         // One instance per filtered target so the momentum states can't mix or double-filter: Main = the rawRightHand path;
         // SupportHold = ChestHang's left-hand-only hold (active only when Main isn't driving the gun).
@@ -111,8 +128,9 @@ namespace TarkovVR.Source.Player.VRManager
         // Filters `current` (last frame's filtered rotation) toward `target` for this frame. barrelDir =
         // the gun's current muzzle direction (world). All rotation deltas are world-frame pre-multiplies.
         // frame = the transform the filtered rotation moves with (the rig); its own turns don't count as the hand's. Null = world.
+        // gunHand = the hand on the pistol grip: moving it swings the gun (null = only turning it does).
         public Quaternion Step(Quaternion current, Quaternion target, Vector3 barrelDir,
-                               float ergoWeight, bool twoHanded, float dt, Transform frame = null)
+                               float ergoWeight, bool twoHanded, float dt, Transform frame = null, Transform gunHand = null)
         {
             if (Time.time - lastStepTime > 0.25f)
             {
@@ -122,7 +140,7 @@ namespace TarkovVR.Source.Player.VRManager
             lastStepTime = Time.time;
             dt = Mathf.Clamp(dt, 1e-4f, 0.033f);
             if (physicsWeight && VRGlobals.firearmController != null)
-                return PhysicsStep(current, target, barrelDir, twoHanded, dt, frame);
+                return PhysicsStep(current, target, barrelDir, twoHanded, dt, frame, gunHand);
 
             Quaternion error = target * Quaternion.Inverse(current);
             if (error.w < 0f)                           // shortest arc
@@ -205,9 +223,13 @@ namespace TarkovVR.Source.Player.VRManager
         private Quaternion lastLocalTarget = Quaternion.identity;
         private Vector3 handSpin;                                   // rad/s, the hand's own turn rate (smoothed)
         private Quaternion lastWorldOutput = Quaternion.identity;
+        private bool haveHandPosition;
+        private Vector3 lastHandPosition;                           // in the frame
+        private Vector3 handVelocity;                               // m/s, smoothed
+        private Vector3 velocityGiven;                              // m/s, the part of it the gun has already been swung by
         private float nextPhysicsLog;
 
-        private Quaternion PhysicsStep(Quaternion current, Quaternion target, Vector3 barrelDir, bool twoHanded, float dt, Transform frame)
+        private Quaternion PhysicsStep(Quaternion current, Quaternion target, Vector3 barrelDir, bool twoHanded, float dt, Transform frame, Transform gunHand)
         {
             Quaternion frameRotation = frame != null ? frame.rotation : Quaternion.identity;
             Quaternion toLocal = Quaternion.Inverse(frameRotation);
@@ -222,6 +244,7 @@ namespace TarkovVR.Source.Player.VRManager
                 localSpin = Vector3.zero;
                 lastLocalTarget = localTarget;
                 handSpin = Vector3.zero;
+                haveHandPosition = false;
                 havePhysicsState = true;
             }
             Vector3 handSpinNow = RotationVector(localTarget * Quaternion.Inverse(lastLocalTarget)) / dt;
@@ -229,6 +252,7 @@ namespace TarkovVR.Source.Player.VRManager
 
             // The gun: its mass, as a rod along the bore from the stock (pistols: the grip) to the muzzle, turned about the grip
             GunBody(barrelDir, out float mass, out float muzzleReach);
+            mass *= Settings.VRSettings.GetWeaponWeightAmount();
             bool pistol = VRGlobals.vrPlayer != null && VRGlobals.vrPlayer.isWeapPistol;
             float length = muzzleReach + (pistol ? 0f : stockBehindGrip);
             float centreAhead = muzzleReach - length * 0.5f;
@@ -247,11 +271,15 @@ namespace TarkovVR.Source.Player.VRManager
                 localSpin += InverseInertia(jolt, bore, acrossInertia, boreInertia);
             }
 
+            if (gunHand != null && moveInertia > 0f)
+                SwingByHandMove(gunHand, frame, bore * centreAhead, mass, bore, acrossInertia, boreInertia);
+
             float lever = SupportLever();
             float strength = (wristStrength + (twoHanded ? supportForce * lever : 0f)) * ShoulderStock.SpringMult;
             float stiffness = (wristGripStiffness + (twoHanded ? supportGripStiffness * lever * lever : 0f)) * ShoulderStock.SpringMult;
-            // The sag: the weight against the hold
-            float sagDegrees = Mathf.Min(weightTorque.magnitude / Mathf.Max(stiffness, 1f) * Mathf.Rad2Deg, maxSag);
+            // The sag: the weight against its own hold
+            float sagStiffness = (sagWristStiffness + (twoHanded ? sagSupportStiffness * lever * lever : 0f)) * ShoulderStock.SpringMult;
+            float sagDegrees = Mathf.Min(weightTorque.magnitude / Mathf.Max(sagStiffness, 1f) * Mathf.Rad2Deg, maxSag);
             Vector3 sagAxis = Vector3.Cross(bore, down);
             Quaternion sag = sagDegrees > 1e-3f && sagAxis.sqrMagnitude > 1e-6f ? Quaternion.AngleAxis(sagDegrees, sagAxis.normalized) : Quaternion.identity;
 
@@ -271,14 +299,16 @@ namespace TarkovVR.Source.Player.VRManager
                 Quaternion goal = sag * Quaternion.Slerp(lastLocalTarget, localTarget, (i + 1f) / steps);
                 Vector3 error = RotationVector(goal * Quaternion.Inverse(localOrientation));
                 float errorSize = error.magnitude;
-                float grip = 1f + catchBoost * (errorSize / capRadians) * (errorSize / capRadians);
+                float behind = (errorSize / capRadians) * (errorSize / capRadians);
+                float grip = 1f + catchBoost * behind;
+                float tightened = Mathf.Sqrt(1f + Mathf.Max(tightenBehind, 0f) * behind);
                 // Toward the hand no faster than it can still stop there, across the bore and about it
                 float spare = Mathf.Max(strength * brakeStrength * grip - weightSize, 1e-3f);
                 Vector3 errorAlong = bore * Vector3.Dot(bore, error);
                 Vector3 handAlong = bore * Vector3.Dot(bore, handSpin);
                 Vector3 spinAlong = bore * Vector3.Dot(bore, localSpin);
                 Vector3 wantedAcceleration =
-                    Follow(error - errorAlong, handSpin - handAlong, localSpin - spinAlong, acrossOmega, damping, spare / acrossInertia)
+                    Follow(error - errorAlong, handSpin - handAlong, localSpin - spinAlong, acrossOmega * tightened, damping, spare / acrossInertia)
                     + Follow(errorAlong, handAlong, spinAlong, boreOmega, damping, spare / boreInertia);
                 Vector3 accelerationTorque = Inertia(wantedAcceleration, bore, acrossInertia, boreInertia);
                 Vector3 armTorque = accelerationTorque - weightTorque;
@@ -294,6 +324,8 @@ namespace TarkovVR.Source.Player.VRManager
                 if (stepDegrees > 1e-6f)
                     localOrientation = Quaternion.AngleAxis(stepDegrees, localSpin.normalized) * localOrientation;
             }
+            // A thousand products a second drift off unit length, and Quaternion.Angle then reads our own output as moved by someone else
+            localOrientation = Normalized(localOrientation);
             lastLocalTarget = localTarget;
 
             // Never more than maxLagDegrees off the hand: at the cap it is carried along with the hand
@@ -312,6 +344,29 @@ namespace TarkovVR.Source.Player.VRManager
             }
             lastWorldOutput = frameRotation * localOrientation;
             return lastWorldOutput;
+        }
+
+        // The hand moving the grip leaves the gun's centre of mass behind: a turn about the grip, the opposite way as the hand stops.
+        // The slow hand of an aim is left out; the swing is the change of a value that depends only on the hand's speed, so it always evens out.
+        private void SwingByHandMove(Transform gunHand, Transform frame, Vector3 centreOfMass, float mass, Vector3 bore, float acrossInertia, float boreInertia)
+        {
+            Vector3 handPosition = frame != null ? frame.InverseTransformPoint(gunHand.position) : gunHand.position;
+            if (!haveHandPosition)
+            {
+                haveHandPosition = true;
+                lastHandPosition = handPosition;
+                handVelocity = Vector3.zero;
+                velocityGiven = Vector3.zero;
+            }
+            float elapsed = Mathf.Max(Time.deltaTime, 1e-4f);   // not the clamped step: a hitch would read as a faster hand
+            Vector3 velocityNow = Vector3.ClampMagnitude((handPosition - lastHandPosition) / elapsed, maxHandSpeed);
+            lastHandPosition = handPosition;
+            handVelocity = Vector3.Lerp(handVelocity, velocityNow, 1f - Mathf.Exp(-elapsed / Mathf.Max(handSpinSmoothing, 1e-3f)));
+            float moving = Mathf.InverseLerp(moveFrom, moveTo, handVelocity.magnitude);
+            Vector3 given = handVelocity * (moving * moving * (3f - 2f * moving));
+            Vector3 turned = Vector3.Cross(centreOfMass, (velocityGiven - given) * (mass * moveInertia));
+            velocityGiven = given;
+            localSpin += InverseInertia(turned, bore, acrossInertia, boreInertia);
         }
 
         // A damped spring toward the hand that also carries the hand's own turn rate (omega = the hold against the inertia, damping = its
@@ -336,17 +391,25 @@ namespace TarkovVR.Source.Player.VRManager
             return (torque - along) / across + along / aboutBore;
         }
 
-        // A rotation as its axis times its angle, rad (the shortest way round)
-        private static Vector3 RotationVector(Quaternion rotation)
+        // A rotation as its axis times its angle, rad (the shortest way round). Not ToAngleAxis: its acos(w) reads a turn under ~0.03 deg
+        // (a slow hand's whole frame) as none.
+        internal static Vector3 RotationVector(Quaternion rotation)
         {
-            if (rotation.w < 0f)
-                rotation = new Quaternion(-rotation.x, -rotation.y, -rotation.z, -rotation.w);
-            rotation.ToAngleAxis(out float degrees, out Vector3 axis);
-            if (degrees > 180f)
-                degrees -= 360f;
-            if (Mathf.Abs(degrees) < 1e-6f || float.IsInfinity(axis.x) || float.IsNaN(axis.x))
-                return Vector3.zero;
-            return axis.normalized * (degrees * Mathf.Deg2Rad);
+            Vector3 axis = new Vector3(rotation.x, rotation.y, rotation.z);
+            float w = rotation.w;
+            if (w < 0f)
+            {
+                axis = -axis;
+                w = -w;
+            }
+            float sine = axis.magnitude;
+            return sine < 1e-9f ? Vector3.zero : axis * (2f * Mathf.Atan2(sine, w) / sine);
+        }
+
+        private static Quaternion Normalized(Quaternion rotation)
+        {
+            float length = Mathf.Sqrt(Quaternion.Dot(rotation, rotation));
+            return new Quaternion(rotation.x / length, rotation.y / length, rotation.z / length, rotation.w / length);
         }
 
         // The support hand's lever on the gun: how far apart the hands are

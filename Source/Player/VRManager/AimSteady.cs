@@ -128,7 +128,7 @@ namespace TarkovVR.Source.Player.VRManager
             float breathTarget = aiming && holdingBreath ? Mathf.Clamp01(lungs / Mathf.Max(breathFadeBelow, 1e-3f)) : 0f;
             state.breathWeight = Mathf.Lerp(state.breathWeight, breathTarget, ease);
 
-            Vector3 turn = RotationVector(raw * Quaternion.Inverse(state.lastRaw));
+            Vector3 turn = WeaponWeightFeel.RotationVector(raw * Quaternion.Inverse(state.lastRaw));
             state.lastRaw = raw;
             state.turnRate = Vector3.Lerp(state.turnRate, turn / dt, Alpha(speedCutoff, dt));
             state.steadyTurn = Vector3.Lerp(state.steadyTurn, state.turnRate, Alpha(steadyTurnCutoff, dt));
@@ -157,7 +157,7 @@ namespace TarkovVR.Source.Player.VRManager
             else
                 state.heldBack = Vector3.zero;
 
-            state.offTarget = Vector3.Lerp(state.offTarget, RotationVector(aim * Quaternion.Inverse(state.filtered)), Alpha(speedCutoff, dt));
+            state.offTarget = Vector3.Lerp(state.offTarget, WeaponWeightFeel.RotationVector(aim * Quaternion.Inverse(state.filtered)), Alpha(speedCutoff, dt));
             float strength = VRSettings.GetAimSteadyStrength() * state.aimWeight * (exhausted && !holdingBreath ? exhaustedStrength : 1f);
             float heavierWithBreath = breathScaling ? 0f : state.breathWeight;
             float still = Mathf.Max(stillCutoff / magnification * Mathf.Lerp(1f, breathStillScale, heavierWithBreath), minCutoff);
@@ -269,20 +269,6 @@ namespace TarkovVR.Source.Player.VRManager
             }
             catch { }
             return Mathf.Clamp(zoom, 1f, Mathf.Max(maxMagnification, 1f));
-        }
-
-        // Radians about the axis. Not ToAngleAxis: its acos(w) reads a turn under ~0.03 deg (a slow hand's whole frame) as none.
-        private static Vector3 RotationVector(Quaternion rotation)
-        {
-            Vector3 axis = new Vector3(rotation.x, rotation.y, rotation.z);
-            float w = rotation.w;
-            if (w < 0f)
-            {
-                axis = -axis;
-                w = -w;
-            }
-            float sine = axis.magnitude;
-            return sine < 1e-9f ? Vector3.zero : axis * (2f * Mathf.Atan2(sine, w) / sine);
         }
     }
 }

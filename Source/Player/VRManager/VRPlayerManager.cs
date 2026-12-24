@@ -836,7 +836,7 @@ namespace TarkovVR.Source.Player.VRManager
                 {
                     rawRightHand.transform.rotation = WeaponWeightFeel.Main.Step(rawRightHand.transform.rotation,
                         aimTarget, BarrelDir(), VRGlobals.firearmController.ErgonomicWeight,
-                        true, Time.deltaTime, rawRightHand.transform.parent);
+                        true, Time.deltaTime, rawRightHand.transform.parent, RightHand.transform);
                 }
                 else if (smoothingFactor != 50)
                 {
@@ -908,7 +908,7 @@ namespace TarkovVR.Source.Player.VRManager
                 {
                     rawRightHand.transform.rotation = WeaponWeightFeel.Main.Step(rawRightHand.transform.rotation,
                         aimTarget, BarrelDir(), VRGlobals.firearmController.ErgonomicWeight,
-                        isSupporting, Time.deltaTime, rawRightHand.transform.parent);
+                        isSupporting, Time.deltaTime, rawRightHand.transform.parent, RightHand.transform);
                 }
                 else if (smoothingFactor != 50)
                 {
