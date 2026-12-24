@@ -150,7 +150,9 @@ namespace SptVrFikaSync
                 {
                     remote.loggedHips = true;
                     FikaSyncPlugin.Log?.LogInfo($"[HeadSync] {__instance.Profile?.Nickname}: hips squared to their body standing: the animation had them {remote.rig.hipsOffBody:F0} deg off it, turned {remote.rig.hipsTurned:F0}; "
-                        + $"the chest then {remote.rig.chestOffBody:F0} deg off it (squareChest {UpperBodySolver.squareChest}); body {Mathf.DeltaAngle(root.eulerAngles.y, __instance.MovementContext.Yaw):F0} deg off their look");
+                        + $"the chest ({(UpperBodySolver.chestFromShoulders ? "shoulder line" : "ribcage +z")}) then {remote.rig.chestOffBody:F0} deg off it (squareChest {UpperBodySolver.squareChest}), after the spine's twist and bend still "
+                        + $"{remote.rig.chestShort:F0} deg short of its facing, the ribcage turned {remote.rig.ribcageTurned:F0} for it (squareRibcage {UpperBodySolver.squareRibcage}); "
+                        + $"body {Mathf.DeltaAngle(root.eulerAngles.y, __instance.MovementContext.Yaw):F0} deg off their look");
                 }
             }
             catch (Exception e)

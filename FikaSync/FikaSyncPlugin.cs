@@ -30,7 +30,14 @@ namespace SptVrFikaSync
     // 2.4.9 (HeadSyncApply, UpperBodySolver, ArmSyncApply): no packet change. On an older observer a VR player's body stands up to
     // 45 deg off their look with their head, hands and gun drawn turned by that, the chest stays partly side-on, and the gun is drawn
     // 15 cm further out than they hold it.
-    [BepInPlugin("com.matsix.sptvr.fikasync", "SPT-VR FIKA Sync", "2.4.9")]
+    // 2.4.10 (UpperBodySolver, HeadSyncApply): no packet change. On an older observer a VR player's shoulders stay partly turned (one
+    // ahead of the other, the arms bent to reach the hands).
+    // 2.4.11 (UpperBodySolver, HeadSyncApply): no packet change. On an older observer a VR player's shoulders are twisted further
+    // side-on (it squared the ribcage bone's axis, which Tarkov's rifle stance points left of the shoulders).
+    // 2.4.12 (FikaVrSync): no packet change, only the host's copy matters. An older host sends each VR client's packets on to the
+    // other clients a second time (FIKA already forwards them): with 3+ players their reload / eating sounds play twice and melee hits
+    // land twice. Also: the sync state resets when a map ends (transits included), and a headless host skips fingers and sounds.
+    [BepInPlugin("com.matsix.sptvr.fikasync", "SPT-VR FIKA Sync", "2.4.12")]
     [BepInDependency("com.fika.core", BepInDependency.DependencyFlags.HardDependency)]
     // Soft dependency: ORBIT (a bot-AI mod) runs on the host/headless next to this module. When it is present, a dragged corpse's
     // loot waypoint is moved here, because SPT-VR.dll doesn't run on a headless. The dependency only makes sure ORBIT is in the

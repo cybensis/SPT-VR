@@ -65,7 +65,7 @@ namespace SptVrFikaSync
                 remotes[packet.DoorId] = remote;
             }
             float now = Time.time;
-            // The same angle again is not news: through a headless host every packet arrives twice.
+            // The same angle again is not news (an older host sends every client packet twice)
             if (float.IsNaN(remote.lastPacketAngle) || Mathf.Abs(Mathf.DeltaAngle(remote.lastPacketAngle, packet.Angle)) > 0.01f)
             {
                 float sinceLast = now - remote.lastPacketTime;

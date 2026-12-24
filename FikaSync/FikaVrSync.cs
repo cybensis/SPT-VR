@@ -19,9 +19,11 @@ namespace SptVrFikaSync
     //
     //  Sending: the VR mod produces the data (it needs the VR rig and the local grab state); this module
     //  only builds the packets and sends them.
-    //  Registering, relaying and receiving all happen here, so a peer that has only this module (a
-    //  flatscreen player or a headless host) still registers the packets (no "Undefined packet" crash),
-    //  relays them as host and applies them.
+    //  Registering and receiving happen here, so a peer that has only this module (a flatscreen player or a
+    //  headless host) still registers the packets (no "Undefined packet" crash) and applies them.
+    //
+    //  No relay: a client sends with broadcast: true, and FIKA's host forwards those bytes to every other client
+    //  before our handler runs (FikaServer.OnNetworkReceive). Sending it again from the handler doubled it.
     //
     //  Handlers run inside FIKA's NetPacketProcessor.ReadAllPackets, which has no try/catch: an exception
     //  would drop the rest of the datagram, weapon packets included. So every handler is wrapped.
@@ -68,13 +70,20 @@ namespace SptVrFikaSync
         // the arm/weapon sync's smoothRate). 0 = snap each packet. Latency is ~1/rate s.
         public static float bodyDragSmoothRate = 18f;
 
+        // A headless host has no one looking: finger poses and replayed sounds are skipped there. Head, arm, eating and reload
+        // poses still run, they move the hitboxes the host's bots shoot at.
+        public static bool headlessSkipsVisuals = true;
+
         public static void Init()
         {
             FikaEventDispatcher.SubscribeEvent<FikaNetworkManagerCreatedEvent>(OnNetworkManagerCreated);
+            // A transit keeps the network manager (no Created event for the next map), the game still ends
+            FikaEventDispatcher.SubscribeEvent<FikaGameEndedEvent>(OnGameEnded);
         }
 
-        // (Re)register on every raid's network manager.
-        private static void OnNetworkManagerCreated(FikaNetworkManagerCreatedEvent ev)
+        private static bool SkipVisuals => headlessSkipsVisuals && FikaBackendUtils.IsHeadless;
+
+        private static void ResetAll()
         {
             ArmSyncApply.ResetState();
             EatingSyncApply.ResetState();
@@ -84,6 +93,18 @@ namespace SptVrFikaSync
             ReloadSyncApply.ResetState();
             DoorSyncApply.ResetState();
             HeadSyncApply.ResetState();
+        }
+
+        private static void OnGameEnded(FikaGameEndedEvent ev)
+        {
+            try { ResetAll(); }
+            catch (Exception e) { FikaSyncPlugin.Log.LogError($"[FikaSync] reset at game end failed: {e}"); }
+        }
+
+        // (Re)register on every raid's network manager.
+        private static void OnNetworkManagerCreated(FikaNetworkManagerCreatedEvent ev)
+        {
+            ResetAll();
             if (ev.Manager is FikaServer server)
             {
                 server.RegisterPacket<VRHeadPacket, NetPeer>(OnHeadServer);
@@ -137,7 +158,6 @@ namespace SptVrFikaSync
         {
             try { HeadSyncApply.Store(p); }
             catch (Exception e) { LogOnce(ref _headErr, "head recv", e); }
-            Singleton<FikaServer>.Instance?.SendData(ref p, DeliveryMethod.Unreliable, sender);
         }
 
         private static void OnHeadClient(VRHeadPacket p)
@@ -162,8 +182,6 @@ namespace SptVrFikaSync
         {
             try { ArmSyncApply.Store(p); }
             catch (Exception e) { LogOnce(ref _armErr, "arm recv", e); }
-            // Relay client-driven poses to every OTHER client (NetPeer overload = all-except-sender).
-            Singleton<FikaServer>.Instance?.SendData(ref p, DeliveryMethod.Unreliable, sender);
         }
 
         private static void OnArmsClient(VRArmsPacket p)
@@ -188,9 +206,10 @@ namespace SptVrFikaSync
 
         private static void OnFingersServer(VRFingersPacket p, NetPeer sender)
         {
+            if (SkipVisuals)
+                return;
             try { FingerSyncApply.Store(p); }
             catch (Exception e) { LogOnce(ref _armErr, "finger recv", e); }
-            Singleton<FikaServer>.Instance?.SendData(ref p, DeliveryMethod.Unreliable, sender);
         }
 
         private static void OnFingersClient(VRFingersPacket p)
@@ -214,7 +233,6 @@ namespace SptVrFikaSync
         {
             try { ArmSyncApply.StoreWeapon(p); }
             catch (Exception e) { LogOnce(ref _armErr, "weapon recv", e); }
-            Singleton<FikaServer>.Instance?.SendData(ref p, DeliveryMethod.Unreliable, sender);
         }
 
         private static void OnWeaponClient(VRWeaponPacket p)
@@ -237,7 +255,6 @@ namespace SptVrFikaSync
         {
             try { MeleeHitApply.Apply(p); }
             catch (Exception e) { LogOnce(ref _meleeErr, "melee recv", e); }
-            Singleton<FikaServer>.Instance?.SendData(ref p, DeliveryMethod.Unreliable, sender);
         }
 
         private static void OnMeleeHitClient(VRMeleeHitPacket p)
@@ -269,7 +286,6 @@ namespace SptVrFikaSync
         {
             try { DoorSyncApply.Apply(p); }
             catch (Exception e) { LogOnce(ref _doorErr, "door recv", e); }
-            Singleton<FikaServer>.Instance?.SendData(ref p, p.Final ? DeliveryMethod.ReliableOrdered : DeliveryMethod.Unreliable, sender);
         }
 
         private static void OnDoorClient(VRDoorPacket p)
@@ -354,7 +370,6 @@ namespace SptVrFikaSync
         {
             try { EatingSyncApply.Store(p); }
             catch (Exception e) { LogOnce(ref _eatErr, "eating recv", e); }
-            Singleton<FikaServer>.Instance?.SendData(ref p, DeliveryMethod.Unreliable, sender);
         }
 
         private static void OnEatingClient(VREatingPacket p)
@@ -376,9 +391,10 @@ namespace SptVrFikaSync
 
         private static void OnEatingSoundServer(VREatingSoundPacket p, NetPeer sender)
         {
+            if (SkipVisuals)
+                return;
             try { EatingSyncApply.QueueSound(p.NetId, p.NameHash); }
             catch (Exception e) { LogOnce(ref _eatErr, "eating sound recv", e); }
-            Singleton<FikaServer>.Instance?.SendData(ref p, DeliveryMethod.Unreliable, sender);
         }
 
         private static void OnEatingSoundClient(VREatingSoundPacket p)
@@ -478,7 +494,6 @@ namespace SptVrFikaSync
         {
             try { ReloadSyncApply.Store(p); }
             catch (Exception e) { LogOnce(ref _reloadErr, "reload recv", e); }
-            Singleton<FikaServer>.Instance?.SendData(ref p, p.Active ? DeliveryMethod.Unreliable : DeliveryMethod.ReliableOrdered, sender);
         }
 
         private static void OnReloadClient(VRReloadPacket p)
@@ -489,9 +504,10 @@ namespace SptVrFikaSync
 
         private static void OnReloadSoundServer(VRReloadSoundPacket p, NetPeer sender)
         {
+            if (SkipVisuals)
+                return;
             try { ReloadSyncApply.QueueSound(p.NetId, p.NameHash); }
             catch (Exception e) { LogOnce(ref _reloadErr, "reload sound recv", e); }
-            Singleton<FikaServer>.Instance?.SendData(ref p, DeliveryMethod.Unreliable, sender);
         }
 
         private static void OnReloadSoundClient(VRReloadSoundPacket p)
@@ -546,9 +562,6 @@ namespace SptVrFikaSync
         {
             try { BodyDragApply.Apply(p); }
             catch (Exception e) { LogOnce(ref _bodyErr, "body recv", e); }
-            // Relay so a client-driven drag is seen everywhere. The release marker relays reliably, like the send.
-            Singleton<FikaServer>.Instance?.SendData(ref p,
-                p.Released ? DeliveryMethod.ReliableOrdered : DeliveryMethod.Unreliable, sender);
         }
 
         private static void OnBodyDragClient(BodyDragPacket p)
@@ -569,7 +582,7 @@ namespace SptVrFikaSync
             CorpseLootPacket p = default;
             p.ProfileId = profileId;
             p.Released = false;
-            SendReliableBroadcast(ref p);
+            SendReliableToHost(ref p);
         }
 
         public static void SendCorpseLootSettle(string profileId, Vector3 restPos)
@@ -580,16 +593,16 @@ namespace SptVrFikaSync
             p.ProfileId = profileId;
             p.Released = true;
             p.RestPos = restPos;
-            SendReliableBroadcast(ref p);
+            SendReliableToHost(ref p);
         }
 
         private static void OnCorpseLootServer(CorpseLootPacket p, NetPeer sender)
         {
-            // No relay — only the host (which received this) runs the bots/AI; other clients have nothing to do.
             try { CorpseLootApply.Apply(p); }
             catch (Exception e) { LogOnce(ref _bodyErr, "corpse-loot recv", e); }
         }
 
+        // Still registered: an older client sends it to everyone
         private static void OnCorpseLootClient(CorpseLootPacket p)
         {
             try { CorpseLootApply.Apply(p); } // self-gates on IsServer (no-op on a client)
@@ -709,8 +722,6 @@ namespace SptVrFikaSync
         {
             try { DownedDragApply.Apply(p); }
             catch (Exception e) { LogOnce(ref _bodyErr, "downed recv", e); }
-            Singleton<FikaServer>.Instance?.SendData(ref p,
-                p.Released ? DeliveryMethod.ReliableOrdered : DeliveryMethod.Unreliable, sender);
         }
 
         private static void OnDownedDragClient(DownedDragPacket p)
@@ -734,6 +745,12 @@ namespace SptVrFikaSync
                 Singleton<FikaServer>.Instance?.SendData(ref p, DeliveryMethod.ReliableOrdered, broadcast: true);
             else
                 Singleton<FikaClient>.Instance?.SendData(ref p, DeliveryMethod.ReliableOrdered, broadcast: true);
+        }
+
+        // Client only: broadcast false = the host alone gets it, FIKA doesn't forward it to the other clients
+        private static void SendReliableToHost<T>(ref T p) where T : INetSerializable
+        {
+            Singleton<FikaClient>.Instance?.SendData(ref p, DeliveryMethod.ReliableOrdered, broadcast: false);
         }
 
         private static bool _armErr, _bodyErr, _meleeErr, _eatErr, _reloadErr, _doorErr, _headErr;

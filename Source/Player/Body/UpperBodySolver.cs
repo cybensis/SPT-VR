@@ -6,7 +6,8 @@ namespace TarkovVR.Source.Player.Body
     // (SPT-VR-FikaSync's HeadSyncApply; this file is linked into it, so both use one copy of the maths). Starting from this frame's
     // animated pose, the hips stay as animated or are squared to the body's facing when the caller asks. The chest is squared to the
     // body's facing and turns part of the way on toward the head's yaw, and the neck takes a share of the head's turn relative to the chest. The spine bends (CCD, a weight and a
-    // limit per bone) to bring the head's pivot to the tracked head's, and the head turns to the tracked rotation. The face is the head
+    // limit per bone) to bring the head's pivot to the tracked head's, the ribcage (a branch the head isn't on) takes what the chest
+    // still lacks of its facing, and the head turns to the tracked rotation. The face is the head
     // bone's rest-pose forward and up, not LootRaycastOrigin (that is the first-person camera point on the ribcage rig). The eyes sit
     // eyeForward / eyeUp off the head's pivot.
     internal static class UpperBodySolver
@@ -22,8 +23,18 @@ namespace TarkovVR.Source.Player.Body
         // The chest squared to the body's facing (Tarkov's rifle stance turns it ~35 deg side-on), then turned by twistShare of the
         // head's yaw off the body. false = twistShare of the head's yaw off the chest as animated (the stance's turn partly stays).
         public static bool squareChest = true;
+        // The chest's facing = square to the line between the shoulder joints (the upper arms). false = the ribcage bone's +z: Tarkov's
+        // rifle stance (third-person idle_aim) rolls that bone so its +z points 4-28 deg LEFT of the body while the shoulders face 29-42
+        // deg RIGHT (the right shoulder 17-22 cm behind the left), so squaring it twisted the shoulders further side-on.
+        public static bool chestFromShoulders = true;
         public static float twistShare = 0.6f;      // share of the head's yaw (relative to the body's facing, or the chest's) the chest turns
         public static float maxTwist = 60f;         // deg, for the whole spine (spineMaxTurn per bone caps it too)
+        // After the bend, the ribcage turns by what the chest still lacks of that facing. The ribcage (the collarbones and arms) is a
+        // branch off Spine3 and the head isn't under it, so this squares the shoulders without moving the head; it covers what the bend
+        // (bringing the head to its target) or spineMaxTurn (twist and bend together) takes back. false = the spine alone.
+        // Rig.chestShort / ribcageTurned show it.
+        public static bool squareRibcage = true;
+        public static float ribcageMaxTurn = 60f;   // deg from the ribcage's pose after the spine
         public static float neckLookShare = 0.35f;  // share of the head's turn (relative to the chest) that the neck takes
         // The hips (and the legs under them) are squared to the body's facing when the caller allows it (Solve's hipWeight, used while
         // standing still: when walking, the legs go the way you walk). Tarkov's rifle stance stands side-on to the look direction; the
@@ -42,7 +53,9 @@ namespace TarkovVR.Source.Player.Body
             public Transform head;
             public Vector3 eyeInHead;               // the eyes' offset from the head bone, in its rotation frame (world scale)
             public Quaternion lookInHead;           // the look's rotation in the head's frame
-            public Vector3 chestForwardLocal;       // the way the chest faces, in the ribcage's frame
+            public Vector3 chestForwardLocal;       // the way the chest faces, in the ribcage's frame (when not from the shoulders)
+            public Transform leftShoulder;          // the upper arms (shoulder joints), under the ribcage's collarbones; null if not found
+            public Transform rightShoulder;
             public Transform[] posed;               // every bone the solve turns: the spine, the neck, the head, the pelvis
             public Quaternion[] animated;
             public Quaternion[] written;
@@ -52,6 +65,8 @@ namespace TarkovVR.Source.Player.Body
             public float hipsOffBody;               // deg the animation had the hips off the body's facing, in the last solve that turned them
             public float hipsTurned;                // deg they were turned
             public float chestOffBody;              // deg the chest was off the body's facing before its twist (after the hips), last solve
+            public float chestShort;                // deg the chest still lacked of its facing after the spine (twist and bend), last solve
+            public float ribcageTurned;             // deg the ribcage turned for it
         }
 
         public static Rig Build(PlayerBones bones, Transform root)
@@ -84,36 +99,76 @@ namespace TarkovVR.Source.Player.Body
             rig.chest = ribcage;
             rig.head = head;
             rig.pelvis = pelvis;
+            rig.leftShoulder = FindUnder(ribcage, "LUpperarm", 3);
+            rig.rightShoulder = FindUnder(ribcage, "RUpperarm", 3);
 
             // Use the bones' axes from Tarkov's rest pose, not the axis nearest to this frame's pose. The rifle stance turns the ribcage
             // ~40 deg off the body, where the nearest axis flips, so each peer could pick a different one.
             Vector3 faceAxis = HEAD_FACE, upAxis = HEAD_UP, chestAxis = RIBCAGE_FACE;
             float faceOff = Vector3.Angle(head.rotation * faceAxis, root.forward);
             float upOff = Vector3.Angle(head.rotation * upAxis, root.up);
-            float chestOff = Vector3.Angle(ribcage.rotation * chestAxis, root.forward);
             rig.eyeInHead = faceAxis * eyeForward + upAxis * eyeUp;
             rig.lookInHead = Quaternion.LookRotation(faceAxis, upAxis);
             rig.chestForwardLocal = chestAxis;
 
-            int count = rig.spine.Length + (rig.neck != null ? 1 : 0) + 2;
+            int count = rig.spine.Length + (rig.neck != null ? 1 : 0) + 3;
             rig.posed = new Transform[count];
             for (int i = 0; i < rig.spine.Length; i++)
                 rig.posed[i] = rig.spine[i];
             if (rig.neck != null)
                 rig.posed[rig.spine.Length] = rig.neck;
-            rig.posed[count - 2] = head;
+            rig.posed[count - 3] = head;
+            rig.posed[count - 2] = ribcage;
             rig.posed[count - 1] = pelvis;
             rig.animated = new Quaternion[count];
             rig.written = new Quaternion[count];
             rig.valid = rig.spine.Length > 0;
 
             var names = new System.Text.StringBuilder();
-            for (int i = 0; i < count - 1; i++)
+            for (int i = 0; i <= count - 3; i++)
                 names.Append(names.Length > 0 ? " > " : "").Append(rig.posed[i].name);
+            Vector3 bodyFlat = Vector3.ProjectOnPlane(root.forward, root.up);
+            string shoulders = rig.leftShoulder != null && rig.rightShoulder != null
+                ? $"the shoulder joints {rig.leftShoulder.name} / {rig.rightShoulder.name} ({Vector3.SignedAngle(bodyFlat, ShoulderFacing(rig, root.up), root.up):+0;-0} deg off the body's forward now)"
+                : "no shoulder joints found under the ribcage";
             rig.description = rig.valid
-                ? $"{names} (chest {ribcage.name}); face = the head's {AxisName(faceAxis)} ({faceOff:F0} deg off the body's forward now), up {AxisName(upAxis)} ({upOff:F0} deg), chest = the ribcage's {AxisName(chestAxis)} ({chestOff:F0} deg)"
+                ? $"{names} (chest {ribcage.name}); face = the head's {AxisName(faceAxis)} ({faceOff:F0} deg off the body's forward now), up {AxisName(upAxis)} ({upOff:F0} deg); "
+                    + $"chest = {shoulders}, the ribcage's {AxisName(chestAxis)} {Vector3.SignedAngle(bodyFlat, Vector3.ProjectOnPlane(ribcage.rotation * chestAxis, root.up), root.up):+0;-0} deg (+ = right)"
                 : "no spine bones";
             return rig;
+        }
+
+        private static Transform FindUnder(Transform parent, string nameEnd, int depth)
+        {
+            if (depth <= 0)
+                return null;
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                Transform child = parent.GetChild(i);
+                if (child.name.EndsWith(nameEnd, System.StringComparison.OrdinalIgnoreCase))
+                    return child;
+            }
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                Transform found = FindUnder(parent.GetChild(i), nameEnd, depth - 1);
+                if (found != null)
+                    return found;
+            }
+            return null;
+        }
+
+        // Flat, square to the line from the left shoulder joint to the right one (the shoulders' forward)
+        private static Vector3 ShoulderFacing(Rig rig, Vector3 up)
+        {
+            return Vector3.ProjectOnPlane(Vector3.Cross(rig.rightShoulder.position - rig.leftShoulder.position, up), up);
+        }
+
+        // Flat: the way the chest faces (chestFromShoulders, else the ribcage's rest-pose forward)
+        private static Vector3 ChestFacing(Rig rig, Vector3 up)
+        {
+            if (chestFromShoulders && rig.leftShoulder != null && rig.rightShoulder != null)
+                return ShoulderFacing(rig, up);
+            return Vector3.ProjectOnPlane(rig.chest.rotation * rig.chestForwardLocal, up);
         }
 
         // The local axes of Base HumanHead, Base HumanRibcage and Base HumanPelvis that point along the body's forward and up in the rest
@@ -175,8 +230,10 @@ namespace TarkovVR.Source.Player.Body
 
             // The chest squared to the body's facing and part of the way on toward the head's yaw (squareChest), or part of the way from
             // its animated facing
-            Vector3 chestFlat = Vector3.ProjectOnPlane(rig.chest.rotation * rig.chestForwardLocal, up);
+            Vector3 chestFlat = ChestFacing(rig, up);
             bool squared = squareChest && bodyFlat.sqrMagnitude > 1e-4f;
+            bool haveChestTarget = false;
+            Vector3 chestTarget = Vector3.zero;     // flat: where the chest should face once the solve is done
             if ((squared || lookFlat.sqrMagnitude > 1e-4f) && chestFlat.sqrMagnitude > 1e-4f)
             {
                 float yaw;
@@ -190,7 +247,10 @@ namespace TarkovVR.Source.Player.Body
                     yaw = Vector3.SignedAngle(chestFlat, lookFlat, up) * twistShare;
                 }
                 rig.chestOffBody = bodyFlat.sqrMagnitude > 1e-4f ? Vector3.SignedAngle(chestFlat, bodyFlat, up) : 0f;
-                float twist = Mathf.Clamp(yaw, -maxTwist, maxTwist) * weight / spineCount;
+                float chestYaw = Mathf.Clamp(yaw, -maxTwist, maxTwist) * weight;
+                chestTarget = Quaternion.AngleAxis(chestYaw, up) * chestFlat;
+                haveChestTarget = true;
+                float twist = chestYaw / spineCount;
                 Quaternion twistTurn = Quaternion.AngleAxis(twist, up);
                 for (int i = 0; i < spineCount; i++)
                     rig.spine[i].rotation = twistTurn * rig.spine[i].rotation;
@@ -215,6 +275,22 @@ namespace TarkovVR.Source.Player.Body
                     Bend(rig.neck, head, target, neckWeight, rig.animated[neckIndex], neckMaxTurn);
                 for (int i = spineCount - 1; i >= 0; i--)
                     Bend(rig.spine[i], head, target, SpineWeight(i), rig.animated[i], spineMaxTurn);
+            }
+
+            rig.chestShort = 0f;
+            rig.ribcageTurned = 0f;
+            if (haveChestTarget)
+            {
+                Vector3 chestNow = ChestFacing(rig, up);
+                if (chestNow.sqrMagnitude > 1e-4f)
+                {
+                    rig.chestShort = Vector3.SignedAngle(chestNow, chestTarget, up);
+                    if (squareRibcage)
+                    {
+                        rig.ribcageTurned = Mathf.Clamp(rig.chestShort, -ribcageMaxTurn, ribcageMaxTurn);
+                        rig.chest.rotation = Quaternion.AngleAxis(rig.ribcageTurned, up) * rig.chest.rotation;
+                    }
+                }
             }
 
             head.rotation = headTarget;
