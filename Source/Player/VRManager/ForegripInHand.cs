@@ -14,7 +14,7 @@ namespace TarkovVR.Source.Player.VRManager
             + "it was, and the hand on it stays as far off yours as it was at the grab.")]
         public static bool enabled = true;
         [Tunable("Sling, stock & weight", TunableKind.Log, "[Foregrip]: how far your real hand is off the hand on the gun, at each grab and let-go.")]
-        public static bool debugLog = true;
+        public static bool debugLog = false;
 
         // The middle of the fist drawn on the gun, in the frame the gun is held in (rawRightHand's), without sway, recoil, a reload jolt or
         // the push of a wall. False when there is no gun in the hand to read.
