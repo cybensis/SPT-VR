@@ -46,6 +46,8 @@ namespace TarkovVR.Source.Settings
 
         public class ModSettings
         {
+            // The SPT-VR version that wrote the file; null in files from 2.0.0 and older
+            public string settingsVersion { get; set; }
             public float rotationSensitivity { get; set; }
             public float leftStickDriftSensitivity { get; set; }
             public float rightStickDriftSensitivity { get; set; }
@@ -210,18 +212,8 @@ namespace TarkovVR.Source.Settings
 
         private static ModSettings settings;
         private static readonly string SettingsFilePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "BepInEx\\plugins\\sptvr\\ModSettings.json");
-        public static ModSettings LoadSettings()
-        {
-            if (File.Exists(SettingsFilePath))
-            {
-                var json = File.ReadAllText(SettingsFilePath);
-                return JsonConvert.DeserializeObject<ModSettings>(json);
-            }
-            else
-            {
-                return new ModSettings(); // Return default settings if file doesn't exist
-            }
-        }
+        // This start put the settings back to the defaults because SPT-VR was updated
+        public static bool ResetByUpdate { get; private set; }
 
         public static void SaveSettings()
         {
@@ -230,15 +222,36 @@ namespace TarkovVR.Source.Settings
         }
         static VRSettings()
         {
-            if (File.Exists(SettingsFilePath))
+            ModSettings saved = File.Exists(SettingsFilePath) ? JsonConvert.DeserializeObject<ModSettings>(File.ReadAllText(SettingsFilePath)) : null;
+            if (saved != null && saved.settingsVersion == Plugin.PluginVersion)
             {
-                var json = File.ReadAllText(SettingsFilePath);
-                settings = JsonConvert.DeserializeObject<ModSettings>(json);
+                settings = saved;
+                return;
             }
-            else
-            {
-                settings = new ModSettings(); // Default settings if the file doesn't exist
-            }
+            settings = new ModSettings { settingsVersion = Plugin.PluginVersion };
+            if (saved == null)
+                return;
+            // Another version's file: every release starts from its own defaults
+            KeepPlayerFit(saved, settings);
+            ResetByUpdate = true;
+            SaveSettings();
+            Plugin.MyLog?.LogInfo($"[Settings] SPT-VR was updated to {Plugin.PluginVersion}: settings reset to the defaults, arm length, hand angles and gun spots kept");
+        }
+
+        // What was measured or placed for this player rather than chosen
+        private static void KeepPlayerFit(ModSettings saved, ModSettings fresh)
+        {
+            fresh.armLength = saved.armLength;
+            fresh.rightHandVerticalAngle = saved.rightHandVerticalAngle;
+            fresh.rightHandHorizontalAngle = saved.rightHandHorizontalAngle;
+            fresh.leftHandVerticalAngle = saved.leftHandVerticalAngle;
+            fresh.leftHandHorizontalAngle = saved.leftHandHorizontalAngle;
+            fresh.handPosOffset = saved.handPosOffset;
+            fresh.gunSpotChest = saved.gunSpotChest;
+            fresh.gunSpotBack = saved.gunSpotBack;
+            fresh.gunSpotHip = saved.gunSpotHip;
+            fresh.grenadeSlotMiddle = saved.grenadeSlotMiddle;
+            fresh.grenadeSlot = saved.grenadeSlot;
         }
 
         // Linearly remaps a value from one range to another. The sliders use it to display a friendly number

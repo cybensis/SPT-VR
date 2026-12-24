@@ -18,7 +18,7 @@ using TarkovVR.Source.Controls;
 
 namespace TarkovVR
 {
-    [BepInPlugin("com.matsix.sptvr", "matsix-sptvr", "2.0.0")]
+    [BepInPlugin("com.matsix.sptvr", "matsix-sptvr", PluginVersion)]
     // Soft: the FikaSync module only loads its plugin when FIKA is present; a hard dependency would break solo VR
     [BepInDependency("com.matsix.sptvr.fikasync", BepInDependency.DependencyFlags.SoftDependency)]
     // Soft: ORBIT (bot-AI mod) is referenced (publicized DLL) so dragged corpses can relocate their loot waypoints. The VR mod
@@ -34,6 +34,8 @@ namespace TarkovVR
     [BepInDependency("com.kmyuhkyuk.KmyTarkovConfiguration", BepInDependency.DependencyFlags.SoftDependency)]
     public class Plugin : BaseUnityPlugin
     {
+        // A new number resets every player's settings on their first start (VRSettings)
+        internal const string PluginVersion = "2.0.1";
         public static ManualLogSource MyLog;
         // Verbose logging for the dragged-corpse loot relocation (OrbitSupport): whether an ORBIT waypoint / vanilla DeadBody record
         // was found and where it was moved

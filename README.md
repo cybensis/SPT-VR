@@ -29,11 +29,11 @@
 - **Your body follows you.** Your upper body turns with your head, you crouch and lean with your own body, and on Valve Index your fingers are tracked.
 - **Either hand can hold a gun.**
 - **FIKA co-op.** Other players see your real head, arms and hands (see the [FAQ](#faq)).
-- **Performance options** for VR: foveated rendering, scope render resolution, upscaler support and more.
+- **Performance options** for VR: alternate eye rendering, foveated rendering, scope resolution and update rate, upscaler support and more.
 
 ## Requirements
 
-- **SPT 4.1** (built and tested on SPT 4.1.6, Tarkov 0.16.9).
+- **SPT 4.1** (built and tested on SPT 4.1.7, Tarkov 0.16.9).
 - **A PC VR headset running through SteamVR.** The mod starts VR through OpenXR and falls back to OpenVR on its own if OpenXR can't start.
 - **A high-end PC.** This is a very heavy mod and will not run well on mid-range hardware. Recommended minimums:
 
@@ -74,10 +74,12 @@ In the game's settings there is a **VR** tab. A dropdown at the top picks the ca
 - **Weapons:** weapon weight, aim steadying, shouldering, the chest sling, toggling the gun grip, manual reloading, resetting your gun spots.
 - **Hands & Body:** which hand points the laser in menus, hand angles, hiding your arms or legs.
 - **Interaction:** physical doors, context menus on doors and bodies, manual eating, the in-game VR keyboard.
-- **Graphics:** scope render resolution, shadows, foveated rendering, LOD bias, clutter draw distance, fog.
+- **Graphics:** scope render resolution, scope updates, alternate eye rendering, shadows, foveated rendering, LOD bias, clutter draw distance, fog.
 - **Desktop View:** what the game window on your monitor shows.
 
 Many settings explain themselves when you point the laser at them.
+
+Updating to a new version puts these settings back to the defaults. Your arm length, hand angles and gun spots are kept.
 
 ## Performance
 
@@ -88,7 +90,7 @@ What has worked best on an RX 9070 XT, Ryzen 5 7600X, 32 GB of RAM and an NVMe d
 3. Of the checkboxes at the bottom of the graphics settings, turn on grass shadows, high quality color and Streets low quality textures, and leave the rest off (volumetric lighting is your call).
 4. **Use an upscaler:** Nvidia DLSS or AMD FSR 3.
 5. In SteamVR's settings, set Tarkov's resolution between 100% and 150%. This costs the most performance of anything, so lower is faster, and it works together with the upscaler.
-6. Try the options in **VR › Graphics**: foveated rendering, a lower scope render resolution, Disable Hideout Shadows, and less LOD bias and clutter draw distance. **VR › Desktop View › Plain Mirror** saves CPU time too.
+6. Try the options in **VR › Graphics**: Alternate Eye Rendering if your PC can't keep up with the headset (it draws one eye per frame and builds the other from it, a big gain; foveated rendering is off while it's on), foveated rendering, a lower scope render resolution, Disable Hideout Shadows, and less LOD bias and clutter draw distance. **VR › Desktop View › Plain Mirror** saves CPU time too.
 7. Run FIKA with a headless client, ideally on a second PC on your network with at least 32 GB of RAM and a decent CPU. Running headless on the same PC only helps with at least 64 GB of RAM.
 8. Install a bot spawn mod such as MOAR or ABPS. The AI is the biggest performance cost in SPT, and these mods manage spawns much better.
 
