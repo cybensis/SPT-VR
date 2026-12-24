@@ -59,7 +59,7 @@ namespace TarkovVR.Source.XR
                 XRSettings.useOcclusionMesh = true;
 
                 // The rig expects the floor at y = 0 like OpenVR's standing space. This early request reports success
-                // but doesn't stick on SteamVR - OpenXRFloorOrigin asks again once the session is running.
+                // but doesn't stick on SteamVR - OpenXRFloorOrigin asks again once the session has focus and the head is tracked.
                 List<XRInputSubsystem> inputSubsystems = new List<XRInputSubsystem>();
                 SubsystemManager.GetInstances(inputSubsystems);
                 foreach (XRInputSubsystem inputSubsystem in inputSubsystems)
@@ -142,6 +142,12 @@ namespace TarkovVR.Source.XR
             nameField?.SetValue(lateSpaceDestroy, "SPT-VR Late Space Destroy");
             lateSpaceDestroy.enabled = true;
             features.Add(lateSpaceDestroy);
+
+            // The session's state: OpenXRFloorOrigin waits for focus
+            OpenXRSessionState sessionState = ScriptableObject.CreateInstance<OpenXRSessionState>();
+            nameField?.SetValue(sessionState, "SPT-VR Session State");
+            sessionState.enabled = true;
+            features.Add(sessionState);
 
             // SteamVR's resolution slider applied while the game runs (Unity's plugin reads the size only at the session's start)
             OpenXRLiveResolution liveResolution = ScriptableObject.CreateInstance<OpenXRLiveResolution>();
