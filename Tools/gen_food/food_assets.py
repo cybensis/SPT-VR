@@ -1,18 +1,37 @@
 # A food's hands animation as the game ships it: its container (UsePrefab), the dependency bundles that hold its clips, the
 # controller's states on each layer with the clip each plays, and Tarkov's own animation events per state (the container's
 # AnimatorControllerStaticData, reached through each state's AnimationEventsStateBehaviour.EventsListId).
-import json, os
+import json, os, glob
 import UnityPy
 
 BUNDLES = os.environ.get('SPTVR_BUNDLES', 'F:/SPT4.1/EscapeFromTarkov_Data/StreamingAssets/Windows/')
 ITEMS = os.environ.get('SPTVR_ITEMS', 'F:/SPT4.1/SPT_Runtime/SPT_Data/database/templates/items.json')
+# WTT Content Backport: newer foods (its db/CustomItems) with their own bundles (bundles/, manifest bundles.json)
+BACKPORT = os.environ.get('SPTVR_BACKPORT', 'F:/SPT4.1/SPT_Runtime/user/mods/WTT-ContentBackport/')
+FOOD_PARENT, DRINK_PARENT = '5448e8d04bdc2ddf718b4569', '5448e8d64bdc2dce718b4568'
+# Foods the backport's server code turns into food (not in its CustomItems): the salad box is a barter item in SPT 4.1
+BACKPORT_CODE_FOODS = [
+    dict(id='67586b7e49c2fa592e0d8ed9', name='item_food_saladbox', kind='Food',
+         container='assets/content/weapons/usable_items/item_food_saladbox/item_food_saladbox_container.bundle'),
+]
 
 _manifest = None
 def manifest():
+    # bundle path -> its dependencies, the game's and the backport's
     global _manifest
     if _manifest is None:
-        _manifest = json.load(open(BUNDLES + 'Windows.json', encoding='utf-8'))
+        _manifest = {path: entry.get('Dependencies', []) for path, entry in json.load(open(BUNDLES + 'Windows.json', encoding='utf-8')).items()}
+        backportManifest = BACKPORT + 'bundles.json'
+        if os.path.exists(backportManifest):
+            entries = json.load(open(backportManifest, encoding='utf-8-sig'))
+            for entry in entries.get('manifest', entries) if isinstance(entries, dict) else entries:
+                _manifest[entry['key']] = entry.get('dependencyKeys', [])
     return _manifest
+
+def bundleFile(path):
+    # the backport's copy first (it ships newer versions of some shared bundles)
+    backportPath = BACKPORT + 'bundles/' + path
+    return backportPath if os.path.exists(backportPath) else BUNDLES + path
 
 def foods():
     items = json.load(open(ITEMS, encoding='utf-8'))
@@ -24,6 +43,19 @@ def foods():
             use = (props.get('UsePrefab') or {}).get('path')
             if use:
                 result.append(dict(id=key, name=value['_name'], kind=parents[value['_parent']], container=use))
+    known = {food['id'] for food in result}
+    for path in sorted(glob.glob(BACKPORT + 'db/CustomItems/**/*.json', recursive=True)):
+        entries = json.load(open(path, encoding='utf-8-sig'))
+        for key, value in (entries.items() if isinstance(entries, dict) else []):
+            if not isinstance(value, dict) or value.get('parentId') not in (FOOD_PARENT, DRINK_PARENT) or key in known:
+                continue
+            use = ((value.get('overrideProperties') or {}).get('UsePrefab') or {}).get('path')
+            if use:
+                name = use.split('/')[-1].replace('_container.bundle', '')
+                result.append(dict(id=key, name=name, kind='Food' if value['parentId'] == FOOD_PARENT else 'Drink', container=use))
+                known.add(key)
+    if os.path.exists(BACKPORT + 'bundles.json'):
+        result += [food for food in BACKPORT_CODE_FOODS if food['id'] not in known]
     return result
 
 def signed(value):
@@ -36,8 +68,8 @@ def data(value):
 def load(container):
     # The container plus the clip-holding bundles it depends on (usable items and the shared animation sets)
     # (the shared animation sets hold ~14k generic hand clips; the eating clips are all in usable_items)
-    deps = [dep for dep in manifest().get(container, {}).get('Dependencies', []) if '/usable_items/' in dep]
-    return UnityPy.load(*[BUNDLES + path for path in [container] + deps])
+    deps = [dep for dep in manifest().get(container, []) if '/usable_items/' in dep]
+    return UnityPy.load(*[bundleFile(path) for path in [container] + deps])
 
 def clipIndex(env):
     # (cab file name lower, path id) -> clip object reader

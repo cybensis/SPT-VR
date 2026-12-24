@@ -55,10 +55,9 @@ namespace TarkovVR.Source.Player.Interactions
             public bool clipDataApplied;
             // Grips a Defs line sets itself (tuned in the headset): the clip data doesn't replace them
             public bool baseTuned, spoonTuned, foodTuned, capTuned;
-            // The clip hold the taken piece's fingers come from when the clip names it differently (galette's piece renderer
-            // under its pack_galette bone), or holds it only in another food's clip (iskra's cracker = galette's). Set via
-            // PieceFingers(def, part, from).
-            public string pieceClipPart, pieceClipFood;
+            // The clip part the taken piece's fingers come from when the clip names it differently (galette's piece renderer
+            // under its pack_galette bone). Set via PieceFingers(def, part).
+            public string pieceClipPart;
             // Where the open path stops (open-state normalizedTime; -1 = the whole state): past it the clip's hand leaves
             // the part (a bottle's hand carries the cap off, which the runtime keeps on until the open is done), so the
             // latched hand holds the last pose. Set via PathEnd(def, t).
@@ -226,10 +225,15 @@ namespace TarkovVR.Source.Player.Interactions
             SairaCan("5673de654bdc2d180f8b456d"), // Saury
             SairaCan("57347d5f245977448b40fa81"), // Humpback salmon
             SairaCan("57347d9c245977448b40fa85"), // Herring
-            SairaCan("69774bb0a247161ff1068335"), // Duck pate (not in SPT 4.1's items: tushonka's data)
+            SairaCan("69774bb0a247161ff1068335"), // Duck pate (content backport; its clips aren't in its own bundles: tushonka's data)
             BigCan("57347da92459774491567cf5"),   // Tushonka (big can)
             BigCan("57347d692459774491567cf1"),   // Peas
             BigCan("57347d8724597744596b4e76"),   // Squash
+            // GigaBeef (content backport): a big can with its own bone names
+            PullEnd(PullStart(OpenGrip(Zones(CanSpoon("6a3532423ec9d7082a05d430", "item_food_root", "item_spoon", "item_foodpiece", bigCan: true),
+                openOffset: V(0f, 0f, 0.05f), takeOffset: V(0f, 0f, 0.05f)), "item_key"), 0.21f), 0.6f),
+            // Olivier salad (the content backport makes the salad box food, with its own use prefab)
+            PullEnd(PullStart(OpenGrip(CanSpoon("67586b7e49c2fa592e0d8ed9", "salad_root", "saira_spoon", "salad_foodpiece"), "salad_cover_root"), 0.21f), 0.6f),
             Noodles("656df4fec921ad01000481a2"), // Rolton noodles (all wiring in the Noodles preset)
             PullStart(OpenGrip(CanHand("5bc9c29cd4351e003562b8a3", "sprats_root", "sprats_foodpiece"), "sprats_key"), 0.26f), // Sprats
             //--- Bars / bags / packs ----------------------------------------------
@@ -272,6 +276,7 @@ namespace TarkovVR.Source.Player.Interactions
             PathEnd(PullStart(Bottle("5d403f9186f7743cac3f229b"), 0.44f), 0.79f), // Whiskey
             PathEnd(PullStart(Bottle("5e8f3423fd7471236e6e3b64"), 0.29f), 0.82f), // Kvas (same plastic-bottle shape as the water bottle)
             OpenWith(PathEnd(PullStart(Drink("5c0fa877d174af02a012e1cf", "fb_root", null, holdInOffHand: true), 0.33f), 0.74f), OpenGestureKind.Tilt), // Aquamari filter bottle
+            OpenWith(PathEnd(PullStart(Drink("6a3557f841667bc4bb00fea4", "fb_root", null, holdInOffHand: true), 0.33f), 0.74f), OpenGestureKind.Tilt), // YXMC water (content backport, the filter bottle's rig)
             PathEnd(PullStart(OpenGrip(Bottle("5d1b376e86f774252519444e", hingedCap: "hinge"), "cap"), 0.27f), 0.54f), // Moonshine
             // Superwater: the bottle's grip was tuned in the headset
             PullStart(Zones(Bottle("5d1b33a686f7742523398398",
@@ -280,6 +285,7 @@ namespace TarkovVR.Source.Player.Interactions
             PathEnd(PullStart(Bottle("5448fee04bdc2dbc018b4567"), 0.29f), 0.82f), // Water bottle (60/60, drinks down partially)
             OpenWith(PathEnd(PullStart(Drink("5bc9b156d4351e00367fbce9", "mayo_root", "mayo_cap"), 0.11f), 0.60f), OpenGestureKind.Tilt), // Mayonnaise
             Snack("635a758bfefc88a93f021b8a", "bone_item_food_sausage"), // Sausage
+            Snack("6a35322b81d315afe1018ef3", "bone_item_food_item"), // Baguette (content backport, the sausage's rig and states)
         };
 
         // --- Canned-food shapes ------------------------------------------------
@@ -692,12 +698,10 @@ namespace TarkovVR.Source.Player.Interactions
                 baseTuned = bagPos.HasValue,
                 basePos = bagPos ?? V(-0.179f, -0.098f, -0.032f),
                 baseRot = bagRot ?? V(49.8f, 92.7f, 265.2f),
-                // The cracker ends up in the left hand, but vanilla holds it in the right (a mirrored
-                // food: its measured grip is on the other palm). So start from the galette pack's
-                // tuned left-palm piece grip, which uses the same cracker mesh (item_galette_LOD0).
-                foodPos = foodPos ?? V(-0.15f, -0.031f, 0.04f),
-                foodRot = foodRot ?? V(38.4f, 27.3f, 286.7f),
-                pieceClipPart = "pack_galette", pieceClipFood = "5448ff904bdc2d6f028b456e", // its fingers with it
+                // The cracker in the left hand as the clip takes it out of the bag (the clip data; without it, MRE's)
+                foodTuned = foodPos.HasValue,
+                foodPos = foodPos ?? V(-0.154f, -0.04f, 0.029f),
+                foodRot = foodRot ?? V(19.8f, 1.2f, 332.1f),
                 openReadyTime = openReadyTime,
                 putAwayStartTime = putAwayStartTime,
                 reachStartTime = reachStartTime,
@@ -718,8 +722,8 @@ namespace TarkovVR.Source.Player.Interactions
         // Where the open path stops (see FoodDef.pathEnd). Chains: PathEnd(PullStart(...), 0.74f).
         private static FoodDef PathEnd(FoodDef foodDef, float t) { foodDef.pathEnd = t; return foodDef; }
 
-        // The clip hold for the taken piece's fingers (see FoodDef.pieceClipPart). from = another food's template id.
-        private static FoodDef PieceFingers(FoodDef foodDef, string part, string from = null) { foodDef.pieceClipPart = part; foodDef.pieceClipFood = from; return foodDef; }
+        // The clip part for the taken piece's fingers (see FoodDef.pieceClipPart).
+        private static FoodDef PieceFingers(FoodDef foodDef, string part) { foodDef.pieceClipPart = part; return foodDef; }
 
         // Another food's clip data for a food without its own (see FoodDef.dataFrom).
         private static FoodDef DataFrom(FoodDef foodDef, string templateId) { foodDef.dataFrom = templateId; return foodDef; }

@@ -73,11 +73,11 @@ namespace TarkovVR.Source.Player.Interactions
             fingers.shownValid = true;
         }
 
-        // The hand on the item's moving part (the open's latch, the reach into a bag) and the opening hand while the open plays
-        // on: the clip animates those fingers
+        // The hand on the item's moving part (the open's latch, the reach into a bag until it has the cracker) and the opening
+        // hand while the open plays on: the clip animates those fingers
         private static bool HandWorksTheItem(Hand hand)
         {
-            if (handLatched && latchedHandIsDominant == (hand == Hand.Dominant))
+            if (handLatched && latchedHandIsDominant == (hand == Hand.Dominant) && !(reachingIn && reachGrabbed))
                 return true;
             return (playingOpen || playingOpenAnim) && hand == style.openHand;
         }
@@ -96,19 +96,19 @@ namespace TarkovVR.Source.Player.Interactions
             Quaternion[] pose = null;
             ClipFood food = ClipDataFor(def);
             string clipPart = part;
-            if (part == def.foodPieceName && def.pieceClipPart != null)
-            {
+            bool piece = part == def.foodPieceName;
+            if (piece && def.pieceClipPart != null)
                 clipPart = def.pieceClipPart;
-                if (def.pieceClipFood != null) food = ClipDataById(def.pieceClipFood);
-            }
-            ClipHold hold = LongestHold(food, clipPart, palm);
+            // a taken piece: the fingers of the hold its grip is (ApplyClipData)
+            bool taken = piece && PieceIsTaken(def);
+            ClipHold hold = taken ? TakenPieceHold(food, clipPart, palm) : LongestHold(food, clipPart, palm);
             if (hold?.fingers != null && hold.fingers.Length >= 48)
                 pose = PoseFrom(hold.fingers);
             else
             {
                 // Held in the other hand in the clip: its mirror image
                 string otherPalm = palm == "R" ? "L" : "R";
-                ClipHold other = LongestHold(food, clipPart, otherPalm);
+                ClipHold other = taken ? TakenPieceHold(food, clipPart, otherPalm) : LongestHold(food, clipPart, otherPalm);
                 if (other?.fingers != null && other.fingers.Length >= 48)
                 {
                     var mirrored = new Quaternion[16];

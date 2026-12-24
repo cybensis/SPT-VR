@@ -33,6 +33,9 @@ RUNTIME_ROOTS = {
     '614451b71e5874611e2c7ae5': 'mod_item', '5d403f9186f7743cac3f229b': 'mod_item', '5e8f3423fd7471236e6e3b64': 'mod_item',
     '5c0fa877d174af02a012e1cf': 'fb_root', '5d1b376e86f774252519444e': 'mod_item', '5d1b33a686f7742523398398': 'mod_item',
     '5448fee04bdc2dbc018b4567': 'mod_item', '5bc9b156d4351e00367fbce9': 'mayo_root', '635a758bfefc88a93f021b8a': 'bone_item_food_sausage',
+    # WTT Content Backport's
+    '67586b7e49c2fa592e0d8ed9': 'salad_root', '69774bb0a247161ff1068335': 'saira_root', '6a3532423ec9d7082a05d430': 'item_food_root',
+    '6a35322b81d315afe1018ef3': 'bone_item_food_item', '6a3557f841667bc4bb00fea4': 'fb_root',
 }
 PATH_STATES = ('Hands.OUT TO USE', 'Hands.USE')   # the open (USE on the bars) and the reach into a bag
 RUNTIME_PATH_KEYS = 48
@@ -231,25 +234,26 @@ def generate(food):
 
 def runtimeData(result):
     # What EatingInteractionController.FoodData uses, by template id: each state's hash and length, its sounds, the
-    # holds (palm frame, with the finger pose; per state the longest of each part in each palm, at least MIN_HOLD s) and
-    # the paths of the palm that doesn't hold the runtime's part (flat t, position, quaternion keys)
-    MIN_HOLD = 0.2
+    # holds (palm frame, with the finger pose: every hold of at least MIN_HOLD s, and for a part a palm never holds that
+    # long its holds of at least SHORT_HOLD s - iskra's cracker slides in the hand as it comes out) and the paths of the
+    # palm that doesn't hold the runtime's part (flat t, position, quaternion keys)
+    MIN_HOLD, SHORT_HOLD = 0.2, 0.12
     out = {}
     for food in result:
-        if 'error' in food:
+        # no clips read (duck pate: its controller's clips aren't in its bundles) = no entry, so a FoodDef's DataFrom applies
+        if 'error' in food or not food['states']:
             continue
         root = RUNTIME_ROOTS.get(food['id'])
         states = [s for s in food['states'] if 'BREAK' not in s['name']]
         holds, paths = [], {}
+        def seconds(s, h): return (h['end'] - h['start']) * s['length']
+        heldLong = {(h['part'].split('/')[-1], h['palm']) for s in states for h in s['holds'] if seconds(s, h) >= MIN_HOLD}
         for s in states:
-            best = {}
             for h in s['holds']:
                 part = h['part'].split('/')[-1]
-                length = (h['end'] - h['start']) * s['length']
-                if length >= MIN_HOLD and (length > best.get((part, h['palm']), (0, None))[0]):
-                    best[(part, h['palm'])] = (length, h)
-            for (part, palm), (_, h) in best.items():
-                holds.append(dict(state=s['name'], palm=palm, part=part, start=h['start'], end=h['end'], position=h['position'],
+                if seconds(s, h) < (MIN_HOLD if (part, h['palm']) in heldLong else SHORT_HOLD):
+                    continue
+                holds.append(dict(state=s['name'], palm=h['palm'], part=part, start=h['start'], end=h['end'], position=h['position'],
                                   rotation=h['rotation'], fingers=[round(v, 1) for v in h['fingers']] if h.get('fingers') else None))
             if s.get('paths'):
                 rootHolds = [h for h in s['holds'] if h['part'].split('/')[-1] == root]

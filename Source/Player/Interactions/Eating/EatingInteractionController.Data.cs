@@ -89,6 +89,26 @@ namespace TarkovVR.Source.Player.Interactions
             return best;
         }
 
+        // A piece the hand takes (sprats' fish, a cracker out of a bag): its first hold in the take state, where the clip lifts
+        // it out. The later ones are the carry to the mouth, where the clip already shapes the bite (the fish curls back into
+        // the palm, the cracker slides) - and the frozen animator stays at the take moment, so a piece's own bones bend as there.
+        // A piece that is never held in that state: its longest hold.
+        private static ClipHold TakenPieceHold(ClipFood food, string part, string palm)
+        {
+            string takeState = StateName(food, STATE_USE_HASH);
+            ClipHold first = null;
+            if (food?.holds != null && takeState != null && !string.IsNullOrEmpty(part))
+                foreach (ClipHold hold in food.holds)
+                    if (hold.state == takeState && hold.palm == palm && (hold.part == part || hold.part == part + "_000")
+                        && (first == null || hold.start < first.start))
+                        first = hold;
+            return first ?? LongestHold(food, part, palm);
+        }
+
+        // The piece a CanHand or ReachBag hand takes is held as at its take (TakenPieceHold); the rest by their longest hold
+        private static bool PieceIsTaken(FoodDef foodDef)
+            => foodDef.kind == FoodKind.ReachBag || (foodDef.kind == FoodKind.CannedFood && !foodDef.HasSpoon);
+
         private static bool TakeGrip(ClipHold hold, ref Vector3 position, ref Vector3 rotation)
         {
             if (hold?.position == null || hold.rotation == null || hold.position.Length < 3 || hold.rotation.Length < 3) return false;
@@ -117,16 +137,16 @@ namespace TarkovVR.Source.Player.Interactions
             if (!foodDef.baseTuned && TakeGrip(LongestHold(food, foodDef.rootName, holderPalm), ref foodDef.basePos, ref foodDef.baseRot)) grips++;
             if (foodDef.HasSpoon && !foodDef.spoonTuned && TakeGrip(LongestHold(food, foodDef.spoonName, openerPalm), ref foodDef.spoonPos, ref foodDef.spoonRot)) grips++;
             if (foodDef.HasCap && !foodDef.capHinged && !foodDef.capTuned && TakeGrip(LongestHold(food, foodDef.capName, openerPalm), ref foodDef.capPos, ref foodDef.capRot)) grips++;
-            // foodPos is the taken piece in its hand (spoonless cans), the peeled cover (wrappers) or the cracker clump (bags).
-            // A spoon's piece sits on the spoon, not the palm.
+            // foodPos is the taken piece in its hand (spoonless cans, reach bags), the peeled cover (wrappers) or the cracker
+            // clump (bags). A spoon's piece sits on the spoon, not the palm.
             if (!foodDef.foodTuned)
             {
                 string piece = foodDef.kind == FoodKind.Handheld ? foodDef.coverName
-                             : foodDef.kind == FoodKind.CannedFood && !foodDef.HasSpoon ? foodDef.foodPieceName
-                             : foodDef.kind == FoodKind.Bag ? foodDef.foodPieceName
+                             : PieceIsTaken(foodDef) || foodDef.kind == FoodKind.Bag ? foodDef.foodPieceName
                              : null;
                 string piecePalm = foodDef.kind == FoodKind.CannedFood ? openerPalm : "L";
-                if (piece != null && TakeGrip(LongestHold(food, piece, piecePalm), ref foodDef.foodPos, ref foodDef.foodRot)) grips++;
+                ClipHold pieceHold = PieceIsTaken(foodDef) ? TakenPieceHold(food, piece, piecePalm) : LongestHold(food, piece, piecePalm);
+                if (piece != null && TakeGrip(pieceHold, ref foodDef.foodPos, ref foodDef.foodRot)) grips++;
             }
 
             string openState = StateName(food, style.openStateHash);
