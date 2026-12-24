@@ -79,8 +79,6 @@ In the game's settings there is a **VR** tab. A dropdown at the top picks the ca
 
 Many settings explain themselves when you point the laser at them.
 
-Updating to a new version puts these settings back to the defaults. Your arm length, hand angles and gun spots are kept.
-
 ## Performance
 
 What has worked best on an RX 9070 XT, Ryzen 5 7600X, 32 GB of RAM and an NVMe drive:

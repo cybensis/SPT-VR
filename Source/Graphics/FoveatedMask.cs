@@ -105,9 +105,6 @@ namespace TarkovVR.Source.Graphics
                 "Debug: skip the final fill, so the masked blocks show as the checkerboard Tarkov didn't light.");
             tintSetting = config.Bind("Foveated Masking", "Tint Filled Pixels", false,
                 "Debug: tint the filled blocks red, to see where the masking reaches.");
-            if (TarkovVR.Source.Settings.VRSettings.ResetByUpdate)
-                foreach (ConfigDefinition setting in config.Keys)
-                    config[setting].BoxedValue = config[setting].DefaultValue;
             Camera.onPreRender += OnPreRender;
             Camera.onPostRender += OnPostRender;
         }
