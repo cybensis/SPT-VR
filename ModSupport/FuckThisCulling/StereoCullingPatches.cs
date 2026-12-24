@@ -1,14 +1,16 @@
 using System;
+using FuckThisCulling;
 using FuckThisCulling.Engine;
 using HarmonyLib;
+using TarkovVR.Source.Graphics;
 using UnityEngine;
 
 namespace TarkovVR.ModSupport.FuckThisCullingSupport
 {
-    // Makes FuckThisCulling 0.4.1 work in VR (Plugin applies this to that version only). Its GPU visibility test runs once a frame,
+    // Makes FuckThisCulling 0.5.3 work in VR (Plugin applies this to that version only). Its GPU visibility test runs once a frame,
     // in the pass it is recorded in. In MultiPass that is the left eye's pass only, so objects only the right eye saw were hidden.
     // Here the eyes take turns running the test, and each result is merged with the other eye's latest one, because the mod uses
-    // only the newest result. Objects are hidden and restored only before the left eye, so both eyes draw the same objects.
+    // only the newest result. Objects are hidden and restored only before the first eye, so both eyes draw the same objects.
     // During an eye's pre-render the camera's plain matrices are that eye's, so the test itself needs no matrix changes.
     [HarmonyPatch]
     internal static class StereoCullingPatches
@@ -40,9 +42,14 @@ namespace TarkovVR.ModSupport.FuckThisCullingSupport
         }
         private static readonly EyeResult[] lastResult = { new EyeResult(), new EyeResult() };
 
-        private static bool Stereo(Camera camera) => camera != null && camera.stereoEnabled;
-        private static int EyeIndex(Camera camera) => camera.stereoActiveEye == Camera.MonoOrStereoscopicEye.Right ? 1 : 0;
+        // Alternate eyes aim the camera at one eye, which Unity reports as not stereo (and the active eye may read Mono)
+        private static bool Stereo(Camera camera) => camera != null && (camera.stereoEnabled || AlternateEyes.OneEyeOf(camera, out _));
+        private static int EyeIndex(Camera camera) => AlternateEyes.OneEyeOf(camera, out Camera.StereoscopicEye oneEye) ? (int)oneEye
+            : camera.stereoActiveEye == Camera.MonoOrStereoscopicEye.Right ? 1 : 0;
+        private static bool InEyePass(Camera camera) => AlternateEyes.OneEyeOf(camera, out _)
+            || (camera.stereoEnabled && camera.stereoActiveEye != Camera.MonoOrStereoscopicEye.Mono);
         private static Matrix4x4 ReferenceProjection(Camera camera) => camera.GetStereoProjectionMatrix(Camera.StereoscopicEye.Left);
+        private static bool loggedOneEyeTest;
 
         // The eye whose turn it is: the drawn eye whose last test is older. A turn that finds no free slot is lost, so the turn stays
         // with that eye. An eye that isn't being drawn never gets the turn. Fixed for the frame.
@@ -64,12 +71,21 @@ namespace TarkovVR.ModSupport.FuckThisCullingSupport
             }
         }
 
-        // Hides and restores run in the gameplay camera's pre-cull, which runs once per eye. Let it run only before the left eye.
+        // Hides and restores run in the gameplay camera's pre-cull, which runs once per eye. Let it run only before the first eye
+        // drawn in a frame: the left, or either one with alternate eyes (one eye a frame)
+        private static int consumedFrame = -1;
+
         [HarmonyPrefix]
         [HarmonyPatch(typeof(VisibilityEngine), "PreCull")]
         private static bool ConsumeBeforeFirstEyeOnly(VisibilityEngine __instance, Camera c)
         {
-            return !(c != null && c == __instance._camera && Stereo(c) && c.stereoActiveEye == Camera.MonoOrStereoscopicEye.Right);
+            if (c == null || c != __instance._camera || !Stereo(c))
+                return true;
+            int frame = Time.frameCount;
+            if (consumedFrame == frame)
+                return false;
+            consumedFrame = frame;
+            return true;
         }
 
         // The test is recorded in an eye's pre-render and runs in that eye's pass. Record it only in the eye whose turn it is.
@@ -94,9 +110,17 @@ namespace TarkovVR.ModSupport.FuckThisCullingSupport
         private static void TagEyeTest(QueryPipeline __instance, QuerySlot slot)
         {
             Camera camera = __instance._seams.GameplayCamera();
-            if (!Stereo(camera) || camera.stereoActiveEye == Camera.MonoOrStereoscopicEye.Mono || slot.index < 0 || slot.index >= eyeOfSlot.Length)
+            if (!Stereo(camera) || !InEyePass(camera) || slot.index < 0 || slot.index >= eyeOfSlot.Length)
                 return;
             int eye = EyeIndex(camera);
+            if (!loggedOneEyeTest && AlternateEyes.OneEyeOf(camera, out Camera.StereoscopicEye oneEye))
+            {
+                // The test takes the plain matrices; check they are the aimed eye's on a one-eye frame too
+                loggedOneEyeTest = true;
+                bool projectionMatches = slot.projection == camera.GetStereoProjectionMatrix(oneEye);
+                bool viewMatches = slot.sourceView == camera.GetStereoViewMatrix(oneEye);
+                Plugin.MyLog.LogInfo($"[FuckThisCulling VR] first one-eye test ({oneEye}): plain projection is the eye's {projectionMatches}, plain view is the eye's {viewMatches}");
+            }
             slot.projection = ReferenceProjection(camera);
             eyeOfSlot[slot.index] = eye;
             tokenOfSlot[slot.index] = slot.token;
@@ -168,7 +192,7 @@ namespace TarkovVR.ModSupport.FuckThisCullingSupport
                 data[compactWords] = uint.MaxValue;
         }
 
-        // RestoreTriggers.Stale (0.4.1), but compared against the reference projection stored in the slots (TagEyeTest). The original
+        // RestoreTriggers.Stale (0.5.3), but compared against the reference projection stored in the slots (TagEyeTest). The original
         // reads the camera's plain projection at consume time, which a right-eye test never matches.
         [HarmonyPrefix]
         [HarmonyPatch(typeof(RestoreTriggers), "Stale")]
@@ -196,6 +220,32 @@ namespace TarkovVR.ModSupport.FuckThisCullingSupport
                 : largestChange > 0.0001f ? "projection"
                 : Math.Abs(now.m02 - then.m02) > 8f / width || Math.Abs(now.m12 - then.m12) > 8f / height ? "projection jitter"
                 : "";
+            return false;
+        }
+
+        // The tiny-hole filter forgets its history whenever the tested view changes, and the eyes' projections differ, so taking
+        // turns reset it on every result. Key it on the left eye's projection: one view for both eyes (head pose still counts).
+        private static bool preparingTinyHoles;
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(TinyHoleStability), "Prepare",
+            new[] { typeof(VisibilityDeltaCache), typeof(TestMode), typeof(bool), typeof(Vector3), typeof(Quaternion), typeof(Matrix4x4) },
+            new[] { ArgumentType.Normal, ArgumentType.Normal, ArgumentType.Normal, ArgumentType.Normal, ArgumentType.Normal, ArgumentType.Ref })]
+        private static bool TinyHolesOneViewForBothEyes(TinyHoleStability __instance, VisibilityDeltaCache cache, TestMode mode, bool visibleDebug,
+            Vector3 position, Quaternion rotation)
+        {
+            if (preparingTinyHoles || !Stereo(testingCamera))
+                return true;
+            Matrix4x4 bothEyes = ReferenceProjection(testingCamera);
+            preparingTinyHoles = true;
+            try
+            {
+                __instance.Prepare(cache, mode, visibleDebug, position, rotation, in bothEyes);
+            }
+            finally
+            {
+                preparingTinyHoles = false;
+            }
             return false;
         }
 

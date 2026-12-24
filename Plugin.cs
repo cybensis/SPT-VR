@@ -339,11 +339,13 @@ namespace TarkovVR
             InstalledMods.WeaponCustomizerInstalled = ApplyModSupport("com.tyfon.weaponcustomizer", "WeaponCustomizer", "TarkovVR.ModSupport.WeaponCustomizer");
 
             // FuckThisCulling: the eyes take turns in its visibility test (StereoCullingPatches). Patched against its private
-            // internals, so only the version it was written for.
+            // internals, so only the version it was written for, and not at all once it handles headsets itself (StereoEyes).
             if (BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue("com.rootdarkarchon.fuckthisculling", out var cullingInfo))
             {
                 Version cullingVersion = cullingInfo.Metadata.Version;
-                if (cullingVersion == new Version(0, 4, 1))
+                if (cullingInfo.Instance?.GetType().Assembly.GetType("FuckThisCulling.Engine.StereoEyes") != null)
+                    MyLog.LogInfo($"FuckThisCulling {cullingVersion} handles VR itself: SPT-VR's stereo support is not needed.");
+                else if (cullingVersion == new Version(0, 5, 3))
                 {
                     try
                     {
@@ -357,7 +359,7 @@ namespace TarkovVR
                     }
                 }
                 else
-                    MyLog.LogWarning($"FuckThisCulling {cullingVersion}: SPT-VR's stereo support was written for 0.4.1 and is NOT applied - objects only the right eye sees may be hidden.");
+                    MyLog.LogWarning($"FuckThisCulling {cullingVersion}: SPT-VR's stereo support was written for 0.5.3 and is NOT applied - objects only the right eye sees may be hidden.");
             }
         }
 
