@@ -4,12 +4,12 @@ using UnityEngine;
 namespace TarkovVR.Source.Player.VRManager
 {
     // The gun between two hands and one. Two-handed it aims along the line between the hands, one-handed with the gun hand's own turn, and
-    // the two are rarely the same. Taking the foregrip starts the two-handed aim from where the gun is (VRPlayerManager), so nothing moves.
-    // Letting go, the difference is kept as an offset in the gun hand and eased away, so the gun swings over instead of jumping.
+    // the two are rarely the same. Taking the foregrip turns the gun until the foregrip sits in the off hand (AlignTo); letting go gives it back
+    // to the gun hand's aim. Both ways the difference is kept as an offset in the gun hand and eased away, so the gun swings over instead of jumping.
     internal static class GunHandover
     {
-        [Tunable("Sling, stock & weight", TunableKind.Switch, "Taking the foregrip leaves the gun where it is, and letting go swings it smoothly over to your "
-            + "gun hand's aim. Off: it jumps to your hand's aim both times.")]
+        [Tunable("Sling, stock & weight", TunableKind.Switch, "Taking and letting go of the foregrip swings the gun over smoothly. Off: it jumps to your "
+            + "gun hand's aim both times.")]
         public static bool enabled = true;
         [Tunable("Sling, stock & weight", TunableKind.Tune, "How fast the gun swings over to your gun hand's aim after you let go of the foregrip.", Unit = "°/s")]
         public static float letGoSpeed = 50f;           // deg/s on average, within the times below
@@ -17,6 +17,14 @@ namespace TarkovVR.Source.Player.VRManager
         public static float shortestLetGo = 0.25f;
         [Tunable("Sling, stock & weight", TunableKind.Tune, "The most time that swing takes, however big it is.", Unit = "s")]
         public static float longestLetGo = 0.6f;
+
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "How fast the foregrip moves into your hand when you take it.", Unit = "°/s")]
+        public static float takeSpeed = 60f;
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "The least time that takes, however small it is.", Unit = "s")]
+        public static float shortestTake = 0.2f;
+        [Tunable("Sling, stock & weight", TunableKind.Tune, "The most time that takes, however big it is.", Unit = "s")]
+        public static float longestTake = 0.35f;
+        private const float maxTake = 40f;              // deg: further off than that the hand isn't where the foregrip is
 
         private static EFT.Player.FirearmController heldGun;    // the gun last held two-handed
         private static float lastTwoHanded = -10f;
@@ -35,12 +43,25 @@ namespace TarkovVR.Source.Player.VRManager
         public static bool JustLetGo => enabled && heldGun != null && heldGun == VRGlobals.firearmController && Time.time - lastTwoHanded < 0.25f
             && !Interactions.ChestHang.Detached;
 
-        // shown = where the gun was drawn, gun = where the gun hand alone has it now
-        public static void Begin(Quaternion shown, Quaternion gun)
+        // shown = where the gun was drawn, gun = where the hands have it from here
+        public static void Begin(Quaternion shown, Quaternion gun, bool taking)
         {
             offHand = Quaternion.Inverse(gun) * shown;
+            Drawn = offHand;
             startTime = Time.time;
-            duration = Mathf.Clamp(WeaponWeightFeel.RotationVector(offHand).magnitude * Mathf.Rad2Deg / Mathf.Max(letGoSpeed, 1f), shortestLetGo, longestLetGo);
+            float degrees = WeaponWeightFeel.RotationVector(offHand).magnitude * Mathf.Rad2Deg;
+            duration = taking ? Mathf.Clamp(degrees / Mathf.Max(takeSpeed, 1f), shortestTake, longestTake)
+                : Mathf.Clamp(degrees / Mathf.Max(letGoSpeed, 1f), shortestLetGo, longestLetGo);
+        }
+
+        // The gun turned about the gun hand, no roll, until its foregrip (in the gun hand's frame) is on the line to the off hand
+        public static Quaternion AlignTo(Quaternion gun, Vector3 gunHand, Vector3 offHandAt, Vector3 foregripInGunHand)
+        {
+            Vector3 from = gun * foregripInGunHand;
+            Vector3 to = offHandAt - gunHand;
+            if (from.magnitude < 0.08f || to.magnitude < 0.08f || Vector3.Angle(from, to) > maxTake)
+                return gun;
+            return Quaternion.FromToRotation(from, to) * gun;
         }
 
         public static void Clear()

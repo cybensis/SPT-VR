@@ -701,6 +701,26 @@ namespace TarkovVR.Source.Player.VRManager
         private static Vector3 MirrorX(Vector3 point) => new Vector3(-point.x, point.y, point.z);
 
         // With the gun in the left hand, the right controller drives the rig's off hand, so the off hand's offsets are mirrored onto it
+        // The middle of the off hand's fist, where the free hand is drawn. The controller's own pose, because LeftHand is only partly placed
+        // while it holds the foregrip.
+        private bool TryOffHandFist(out Vector3 fist)
+        {
+            fist = Vector3.zero;
+            if (offHandPose == null || LeftHand == null || LeftHand.transform.parent == null || VRGlobals.handsInteractionController == null
+                || !VRGlobals.handsInteractionController.TryGetFistCentre(out Vector3 inWrist))
+                return false;
+            Vector3 inController = OffHandTurn() * inWrist;
+            if (Handedness.GunInLeftHand)
+                inController = MirrorX(inController);
+            fist = LeftHand.transform.parent.TransformPoint(OffHandPosition(offHandPose) + offHandPose.localRotation * inController);
+            return true;
+        }
+        private VRPose offHandPose;
+
+        // The free off hand's wrist in its controller's frame (the left hand's; mirrored when it is the right)
+        private Quaternion OffHandTurn() => AlignsFreeHands ? Quaternion.Euler(freeLeftHandRotation)
+            : Quaternion.Euler(VRSettings.GetSecondaryHandVertOffset() + secondaryHandRotOffset.x, secondaryHandRotOffset.y, VRSettings.GetSecondaryHandHorOffset() + secondaryHandRotOffset.z);
+
         private Vector3 OffHandPosition(VRPose fromAction)
         {
             bool swapped = Handedness.GunInLeftHand;
@@ -714,8 +734,7 @@ namespace TarkovVR.Source.Player.VRManager
         {
             LeftHand.transform.localPosition = OffHandPosition(fromAction);
             LeftHand.transform.localRotation = fromAction.localRotation;
-            Quaternion offset = AlignsFreeHands ? Quaternion.Euler(freeLeftHandRotation)
-                : Quaternion.Euler(VRSettings.GetSecondaryHandVertOffset() + secondaryHandRotOffset.x, secondaryHandRotOffset.y, VRSettings.GetSecondaryHandHorOffset() + secondaryHandRotOffset.z);
+            Quaternion offset = OffHandTurn();
             LeftHand.transform.localRotation *= Handedness.GunInLeftHand ? MirrorX(offset) : offset;
         }
 
@@ -760,6 +779,8 @@ namespace TarkovVR.Source.Player.VRManager
             Quaternion gun = shown * Quaternion.Inverse(GunHandover.Drawn);
             if (justLetGo)
             {
+                if (ForegripInHand.debugLog && TryOffHandFist(out Vector3 fist) && ForegripInHand.TryOnGun(out Vector3 foregrip))
+                    ForegripInHand.LogGap("let go", shown, rawRightHand.transform.position, fist, foregrip);
                 AimSteady.StartFrom(RightHand.transform.rotation, rig);
                 gun = weightFeel ? WeaponWeightFeel.Main.LeaveOneHanded(gun, RightHand.transform.rotation, gun * Quaternion.Inverse(shown) * BarrelDir(), rig) : RightHand.transform.rotation;
             }
@@ -774,7 +795,7 @@ namespace TarkovVR.Source.Player.VRManager
                 gun = aimTarget;
 
             if (justLetGo)
-                GunHandover.Begin(shown, gun);
+                GunHandover.Begin(shown, gun, taking: false);
             rawRightHand.transform.rotation = gun * GunHandover.Advance();
         }
 
@@ -845,16 +866,23 @@ namespace TarkovVR.Source.Player.VRManager
                     // Set the left hand IK back to the original gun position
                     VRGlobals.player._markers[0] = WeaponPatches.previousLeftHandMarker;
                     isEnteringTwoHandedMode = true;
-                    // The turn from the line between the hands to the gun, kept for the whole hold. Taken from where the gun is, not from the
-                    // gun hand: one-handed the gun sags below its hand, so starting from the hand would lift the muzzle.
+                    // The turn from the line between the hands to the gun, kept for the whole hold. Taken from the gun with its foregrip in the
+                    // off hand, turned from where the gun is, not from the gun hand: one-handed the gun sags below that.
                     Quaternion aimAtGrab = RightHand.transform.rotation;
                     if (GunHandover.enabled)
                     {
-                        GunHandover.Clear();
-                        aimAtGrab = rawRightHand.transform.rotation;
+                        Quaternion shown = rawRightHand.transform.rotation;
+                        Quaternion gun = shown;
+                        if (ForegripInHand.enabled && !Interactions.MountedGun.Active && TryOffHandFist(out Vector3 fist) && ForegripInHand.TryOnGun(out Vector3 foregrip))
+                        {
+                            gun = GunHandover.AlignTo(shown, RightHand.transform.position, fist, foregrip);
+                            ForegripInHand.LogGap("took it", shown, RightHand.transform.position, fist, foregrip, $", gun turned {Quaternion.Angle(shown, gun):0.0} deg into it");
+                        }
+                        aimAtGrab = gun;
                         if (VRSettings.GetWeaponWeightOn())
-                            aimAtGrab = WeaponWeightFeel.Main.TakeTwoHanded(aimAtGrab, BarrelDir(), rawRightHand.transform.parent);
+                            aimAtGrab = WeaponWeightFeel.Main.TakeTwoHanded(gun, gun * Quaternion.Inverse(shown) * BarrelDir(), rawRightHand.transform.parent);
                         AimSteady.StartFrom(aimAtGrab, rawRightHand.transform.parent);
+                        GunHandover.Begin(shown, gun, taking: true);
                     }
                     rightHandRotationOffset = Quaternion.Inverse(combinedRotation) * aimAtGrab;
                 }
@@ -945,6 +973,7 @@ namespace TarkovVR.Source.Player.VRManager
         private void UpdateLeftHand(VRPose fromAction, SteamVR_Input_Sources fromSource)
         {
             leftHandYRotation = fromAction.localRotation.eulerAngles.y;
+            offHandPose = fromAction;
             VRBoolean secondaryGripState = Handedness.OffHandGrip;
 
             bool blockJoystick = (VRSettings.GetLeftHandedMode()) ? VRGlobals.blockRightJoystick : VRGlobals.blockLeftJoystick;

@@ -1697,6 +1697,20 @@ namespace TarkovVR.Source.Weapons
                 return true;
             }
 
+            // Where the wrist is held on the spot the support hand took (ForegripInHand), as ApplySupportSpot puts it there
+            internal static bool SupportSpotPose(out Vector3 position, out Quaternion rotation)
+            {
+                position = Vector3.zero;
+                rotation = Quaternion.identity;
+                if (supportSpot < 0 || supportSpotFor != VRGlobals.firearmController || VRGlobals.player == null
+                    || !TryGetSupportSpots(supportSpotFor, out SupportSpot[] spots, out Transform weaponBone) || supportSpot >= spots.Length)
+                    return false;
+                Transform grip = supportSpot == 0 && VRGlobals.player._ikTargets != null && VRGlobals.player._ikTargets.Length > 0 ? VRGlobals.player._ikTargets[0] : null;
+                position = grip != null ? grip.position : SpotWorld(weaponBone, spots[supportSpot]);
+                rotation = grip != null ? grip.rotation : weaponBone.rotation * spots[supportSpot].ikRotation;
+                return true;
+            }
+
             // After the animator: keeps the hand on the spot it took. Moving the left IK marker alone doesn't hold the hand there, so the arm
             // targets our own point on the spot (as the pump does in VRReloadController.Shotgun): the solver's target wins over the IK position
             // Tarkov's IkProcess writes from the marker. The rest spot uses Tarkov's own grip (its GripPose, _ikTargets[0]); the box spot uses

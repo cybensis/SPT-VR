@@ -590,6 +590,41 @@ namespace TarkovVR.Source.Player.Interactions
             }
         }
 
+        // The middle of the left hand's fist (what it closes around), in its wrist bone's frame. From the knuckles and the axis the fingers
+        // curl about, so it is the same however far they are curled.
+        internal bool TryGetFistCentre(out Vector3 inWrist)
+        {
+            inWrist = Vector3.zero;
+            FingerHand hand = ResolvedFingers(false);
+            Transform palm = FingersPalm(hand.joints);
+            if (palm == null)
+                return false;
+            Vector3 knuckles = Vector3.zero;
+            int counted = 0;
+            for (int finger = 0; finger < hand.joints.Length; finger++)
+            {
+                if (IsThumb(hand.isThumb, finger) || hand.joints[finger] == null || hand.joints[finger].Length == 0 || hand.joints[finger][0] == null)
+                    continue;
+                knuckles += hand.joints[finger][0].position;
+                counted++;
+            }
+            if (counted == 0)
+                return false;
+            Vector3 along = knuckles / counted - palm.position;
+            Vector3 palmNormal = Vector3.zero;
+            for (int finger = 0; finger < hand.joints.Length; finger++)
+            {
+                if (IsThumb(hand.isThumb, finger) || hand.joints[finger] == null || hand.joints[finger].Length == 0 || hand.joints[finger][0] == null)
+                    continue;
+                Transform knuckle = hand.joints[finger][0];
+                palmNormal += ClosingDirection(knuckle, knuckle.position + along, CurlSign(hand));
+            }
+            inWrist = Quaternion.Inverse(palm.rotation) * (along * fistAlong + palmNormal.normalized * fistDepth);
+            return true;
+        }
+        private const float fistAlong = 0.85f;   // of the way from the wrist to the knuckles
+        private const float fistDepth = 0.03f;   // m in front of the palm's bones: half a handguard
+
         // The palm bone a hand's fingers hang from (PhysicalDoors parents the key to it)
         internal Transform PalmBone(bool dominant) => FingersPalm(ResolvedFingers(dominant).joints);
 
