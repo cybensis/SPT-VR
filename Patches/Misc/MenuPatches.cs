@@ -148,6 +148,7 @@ namespace TarkovVR.Patches.Misc
                 PreloaderUI.DontDestroyOnLoad(VRGlobals.menuUi.gameObject);
                 VRGlobals.menuUi.transform.eulerAngles = Vector3.zero;
                 otherMenuCanvas.renderMode = RenderMode.WorldSpace;
+                FixedCanvasSize.Keep(otherMenuCanvas, "MenuUI");
                 VRGlobals.menuUi.transform.localScale = new Vector3(0.0015f, 0.0015f, 0.0015f);
                 VRGlobals.menuUi.transform.position = new Vector3(0f, -999.9333f, 1);
                 otherMenuCanvas.transform.localScale = new Vector3(1, 1, 1);
@@ -165,6 +166,7 @@ namespace TarkovVR.Patches.Misc
                     PreloaderUI.DontDestroyOnLoad(VRGlobals.preloaderUi.gameObject);
                     VRGlobals.preloaderUi.transform.eulerAngles = Vector3.zero;
                     overlayCanvas.renderMode = RenderMode.WorldSpace;
+                    FixedCanvasSize.Keep(overlayCanvas, "PreloaderUI");
                     VRGlobals.preloaderUi.transform.localScale = new Vector3(0.0015f, 0.0015f, 0.0015f);
                     VRGlobals.preloaderUi.transform.position = new Vector3(0f, -999.9333f, 1);
                     overlayCanvas.transform.localScale = new Vector3(1, 1, 1);
@@ -191,6 +193,7 @@ namespace TarkovVR.Patches.Misc
                 menuUICanvas.RectTransform().localScale = new Vector3(1.3333f, 1.3333f, 1.3333f);
                 menuUICanvas.RectTransform().anchoredPosition = new Vector3(1280, 720, 0);
                 menuUICanvas.RectTransform().sizeDelta = new Vector2(1920, 1080);
+                FixedCanvasSize.Keep(menuUICanvas, "CommonUI");
                 CommonUI.DontDestroyOnLoad(VRGlobals.commonUi.gameObject);
                 VRGlobals.commonUi.transform.position = new Vector3(-1.283f, -1000.66f, 0.9748f);
                 VRGlobals.commonUi.transform.localScale = new Vector3(0.001f, 0.001f, 0.001f);
@@ -957,7 +960,9 @@ namespace TarkovVR.Patches.Misc
         {
             UnityEngine.Cursor.lockState = CursorLockMode.Locked;
 
-            __instance.transform.parent.GetComponent<Canvas>().renderMode = RenderMode.WorldSpace;
+            Canvas welcomeCanvas = __instance.transform.parent.GetComponent<Canvas>();
+            welcomeCanvas.renderMode = RenderMode.WorldSpace;
+            FixedCanvasSize.Keep(welcomeCanvas, "WelcomeScreen");
             __instance.transform.parent.localScale = new Vector3(0.002f, 0.002f, 0.002f);
             __instance.transform.parent.localPosition = new Vector3(0.0478f, -999.938f, 1.7484f);
             __instance.transform.parent.gameObject.layer = 5;
@@ -986,7 +991,9 @@ namespace TarkovVR.Patches.Misc
         {
             UnityEngine.Cursor.lockState = CursorLockMode.Locked;
 
-            __instance.transform.parent.GetComponent<Canvas>().renderMode = RenderMode.WorldSpace;
+            Canvas welcomeCanvas = __instance.transform.parent.GetComponent<Canvas>();
+            welcomeCanvas.renderMode = RenderMode.WorldSpace;
+            FixedCanvasSize.Keep(welcomeCanvas, "WelcomeScreen");
             __instance.transform.parent.localScale = new Vector3(0.002f, 0.002f, 0.002f);
             __instance.transform.parent.localPosition = new Vector3(0.0478f, -999.938f, 1.7484f);
             __instance.transform.parent.gameObject.layer = 5;
@@ -1334,6 +1341,7 @@ namespace TarkovVR.Patches.Misc
             __instance.transform.eulerAngles = Vector3.zero;
             Canvas canvas = __instance.gameObject.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.WorldSpace;
+            FixedCanvasSize.Keep(canvas, "SessionEndUI");
             __instance.transform.localScale = new Vector3(0.0011f, 0.0011f, 0.0011f);
             __instance.transform.position = new Vector3(0f, -999.9333f, 1);
             FixMainMenuCamera();

@@ -19,6 +19,7 @@ using EFT.Interactive;
 using Fika.Core.Main.Components;
 using System.Collections.Generic;
 using TarkovVR.Source.Controls;
+using TarkovVR.Source.UI;
 
 
 
@@ -37,6 +38,7 @@ namespace TarkovVR.ModSupport.FIKA
                 var canvasTransform = transform.GetChild(0);
                 var canvas = canvasTransform.GetComponent<Canvas>();
                 canvas.renderMode = RenderMode.WorldSpace;
+                FixedCanvasSize.KeepSixteenByNine(canvas, "FIKA LoadingScreenUI");
 
                 canvasTransform.gameObject.layer = LayerMask.NameToLayer("UI");
                 canvasTransform.localPosition = new Vector3(0, -999.9f, 1);
@@ -233,6 +235,11 @@ namespace TarkovVR.ModSupport.FIKA
             });
         }
         
+        // FIKA's online-players panel starts as a canvas of its own, so Unity scales it to the game window (min(width / 1920,
+        // height / 1080)) and sizes it to the window, and it keeps both after FIKA moves it under the menu screen: tiny at a low
+        // resolution. Its own scale: 1 = its size at 1920x1080, 1.33 = at 2560x1440.
+        public static float onlinePanelScale = 1f;
+
         [HarmonyPostfix]
         [HarmonyPatch(typeof(Fika.Core.UI.Custom.MainMenuUIScript), "OnEnable")]
         private static void SetMainMenuUI(Fika.Core.UI.Custom.MainMenuUIScript __instance)
@@ -259,7 +266,10 @@ namespace TarkovVR.ModSupport.FIKA
                 return;
 
             canvas.renderMode = RenderMode.WorldSpace;
-            
+            RectTransform canvasRect = (RectTransform)firstChild;
+            canvasRect.localScale = Vector3.one * onlinePanelScale;
+            canvasRect.sizeDelta = FixedCanvasSize.SixteenByNine(canvasRect.sizeDelta);
+
             mainMenuUiChild.GetChild(0).localPosition = new Vector3(0, 0, 0);
             mainMenuUiChild.localPosition = new Vector3(900, -100, 0);
             mainMenuUiChild.localScale = new Vector3(0.8f, 0.8f, 0.8f);
