@@ -93,6 +93,10 @@ namespace TarkovVR.Source.Settings
             public bool useVRKeyboard { get; set; }
             public bool heldItemWeight { get; set; }
             public int opticRenderResolution { get; set; }
+            // The scope camera draws every Nth frame (1-3); the frames between show its last picture warped (ScopeRenderRate)
+            public int scopeUpdates { get; set; }
+            // On the warped frames, things moving by themselves keep moving by their motion vectors (ScopeMotion)
+            public bool scopePredictMotion { get; set; }
             public float lodBias { get; set; }
             public float cullDistance { get; set; }
             // true = start with OpenXR (default), false = the OpenVR / SteamVR plugin. No menu setting yet.
@@ -183,6 +187,8 @@ namespace TarkovVR.Source.Settings
                 disableDoorContextMenu = false;
                 manualReload = true;
                 opticRenderResolution = 1024;
+                scopeUpdates = 2;
+                scopePredictMotion = true;
                 viveWandCrouchTrackpadThreshold = 0.7f;
                 viveWandVaultHoldTime = 0.3f;
             }
@@ -198,6 +204,7 @@ namespace TarkovVR.Source.Settings
         private static SettingToggle resetGunSpotsToggle;
         private static SettingDropDown shadowOptsToggle;
         private static SettingDropDown opticResolutionDropDown;
+        private static SettingDropDown scopeUpdatesDropDown;
         private static SettingToggle foveatedToggle;
         private static SettingDropDown alternateEyesDropDown;
 
@@ -301,6 +308,7 @@ namespace TarkovVR.Source.Settings
         private static readonly string[] SNAP_TURN_ANGLES = { "30", "45", "90" };
         private static readonly string[] SHADOW_OPTIONS = { "Normal", "Disable Near Shadows", "Distant Shadows (FPS Hit)" };
         private static readonly string[] OPTIC_RESOLUTIONS = { "256", "512", "768", "1024 (Vanilla)" };
+        private static readonly string[] SCOPE_UPDATE_OPTIONS = { "Every Frame (Vanilla)", "Every 2nd Frame", "Every 3rd Frame" };
         // On = hybrid; the other modes (A/B baselines) are on DevTools / Ctrl+F11 only
         private static readonly string[] ALTERNATE_EYE_MODES = { "Off", "On" };
         private static readonly TarkovVR.Source.Graphics.AlternateEyes.Mode[] ALTERNATE_EYE_MODE_VALUES =
@@ -493,6 +501,12 @@ namespace TarkovVR.Source.Settings
             int graphics = (int)Category.Graphics;
             opticResolutionDropDown = AddDropDown(graphics, "Scope Render Resolution", OPTIC_RESOLUTIONS, OpticResLabel(settings.opticRenderResolution),
                 ChangeOpticResolution, tooltip: "Lower = faster scopes, a blurrier picture through them");
+            scopeUpdatesDropDown = AddDropDown(graphics, "Scope Updates", SCOPE_UPDATE_OPTIONS, SCOPE_UPDATE_OPTIONS[GetScopeUpdates() - 1],
+                ChangeScopeUpdates, tooltip: "How often the scope draws its own picture. In between, its last picture is moved to where the scope "
+                    + "points now: faster scopes, a little smearing at the edges of fast turns. Thermal and night vision scopes always draw every frame");
+            AddToggle(graphics, "Scope: Predict Moving Things", settings.scopePredictMotion, SetScopePredictMotion,
+                shownWhen: () => GetScopeUpdates() > 1,
+                tooltip: "On the frames the scope doesn't draw, people and vehicles keep moving instead of pausing until the next drawn frame");
             // Render at native and use FSR/DLSS purely as anti-aliasing: needs an FSR/DLSS mode picked so the upscaler runs
             AddToggle(graphics, "Native AA (Max Quality, No Upscale)", settings.nativeAA, SetNativeAA,
                 tooltip: "Full resolution, FSR/DLSS used only as anti-aliasing. Needs an FSR/DLSS mode picked in Graphics");
@@ -1336,9 +1350,32 @@ namespace TarkovVR.Source.Settings
             return settings.opticRenderResolution;
         }
 
+        // 1 = every frame, 2 = every second frame, 3 = every third (applies from the next frame)
+        public static int GetScopeUpdates()
+        {
+            return settings == null ? 1 : Mathf.Clamp(settings.scopeUpdates, 1, SCOPE_UPDATE_OPTIONS.Length);
+        }
+
+        private static void ChangeScopeUpdates(int index)
+        {
+            settings.scopeUpdates = Mathf.Clamp(index + 1, 1, SCOPE_UPDATE_OPTIONS.Length);
+            if (scopeUpdatesDropDown != null)
+                scopeUpdatesDropDown.DropDown.SetLabelText(SCOPE_UPDATE_OPTIONS[settings.scopeUpdates - 1]);
+        }
+
+        public static bool GetScopePredictMotion()
+        {
+            return settings != null && settings.scopePredictMotion;
+        }
+
+        private static void SetScopePredictMotion(bool on)
+        {
+            settings.scopePredictMotion = on;
+        }
+
         private static string OpticResLabel(int res)
         {
-            return res >= 1024 ? "1024 (Vanilla)" : res.ToString();
+            return res == 1024 ? "1024 (Vanilla)" : res.ToString();
         }
 
         private static void ChangeOpticResolution(int index)

@@ -1061,12 +1061,10 @@ namespace TarkovVR.Patches.Core.Player
             VRGlobals.vrPlayer.isWeapPistol = (__instance.Weapon.WeapClass == "pistol");          
         }     
 
-        // The optic camera renders the whole scene into a square RT (GClass3687.RenderTexture_0, vanilla 1024) bound as the global
+        // The optic camera renders the whole scene into a square RT (OpticCameraManager._renderTexture, vanilla 1024) bound as the global
         // _CamTex the lens samples. We shrink that camera's own target; redirecting it to a different target breaks GPU-Instancer grass.
-        // _CamTex is pointed at a separate full-res lensTex instead, and OpticReticleDecoupler upscales RenderTexture_0 into it and
-        // re-draws the reticle sharp each frame.
-        public static int opticLensResolution = 1024;     // px, size of the full-res lens/reticle texture
-
+        // _CamTex is pointed at a separate full-res lens texture instead (OpticReticleDecoupler), which also shows the warped last picture
+        // on the frames Scope Updates skips (ScopeRenderRate).
         [HarmonyPrefix]
         [HarmonyPatch(typeof(OpticCameraManager), "SetResolution")]
         private static void ScaleOpticResolution(ref int resolution)
@@ -1083,30 +1081,13 @@ namespace TarkovVR.Patches.Core.Player
         {
             if (__instance == null || __instance.Camera == null || __instance._renderTexture == null)
                 return;
-
-            var decoupler = __instance.Camera.GetComponent<TarkovVR.Source.Weapons.OpticReticleDecoupler>();
-
-            int lensSize = Mathf.Max(opticLensResolution, __instance._renderTexture.width);
-
+            GameObject cameraObject = __instance.Camera.gameObject;
+            var decoupler = cameraObject.GetComponent<TarkovVR.Source.Weapons.OpticReticleDecoupler>();
             if (decoupler == null)
-                decoupler = __instance.Camera.gameObject.AddComponent<TarkovVR.Source.Weapons.OpticReticleDecoupler>();
-
-            // Full-res texture the lens samples; the camera keeps rendering into the shrunk RenderTexture_0
-            if (decoupler.lensTex == null || decoupler.lensTex.width != lensSize)
-            {
-                if (decoupler.lensTex != null)
-                {
-                    decoupler.lensTex.Release();
-                    UnityEngine.Object.Destroy(decoupler.lensTex);
-                }
-                RenderTextureFormat fmt = __instance.Camera.allowHDR ? RenderTextureFormat.ARGBHalf : RenderTextureFormat.ARGB32;
-                decoupler.lensTex = new RenderTexture(lensSize, lensSize, 24, fmt) { name = "OpticLensFullRes" };
-                decoupler.lensTex.Create();
-            }
-
-            decoupler.retrice = __instance.OpticRetrice;
-            // Point the lens at our full-res texture instead of the shrunk camera target.
-            UnityEngine.Shader.SetGlobalTexture("_CamTex", decoupler.lensTex);
+                decoupler = cameraObject.AddComponent<TarkovVR.Source.Weapons.OpticReticleDecoupler>();
+            decoupler.Attach(__instance);
+            if (cameraObject.GetComponent<TarkovVR.Source.Weapons.ScopeRenderRate>() == null)
+                cameraObject.AddComponent<TarkovVR.Source.Weapons.ScopeRenderRate>();
         }
 
         // OpticReticleDecoupler draws the reticle sharp into the full-res _CamTex. Vanilla OpticRetrice would also draw it low-res into
